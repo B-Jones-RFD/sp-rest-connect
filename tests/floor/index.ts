@@ -24,6 +24,8 @@ import {
   getListItem,
   getListItemType,
   getNextPage,
+  getNextFolderContentsPage,
+  getNextListContentsPage,
   isTransientFailure,
   iterateFolderContents,
   iterateListContents,
@@ -76,6 +78,7 @@ import type {
   PagedIterator,
   PageResult,
   PagingOptions,
+  ParseOptions,
   QueryListItemsOptions,
   RequestOptions,
   Result,
@@ -128,8 +131,17 @@ export async function useEveryExport(
     void page
   if (list.success && list.nextLink)
     await getNextPage(options)<Item>({ nextLink: list.nextLink })
+  if (list.success && list.nextLink)
+    await getNextListContentsPage(options)<Item>({ nextLink: list.nextLink })
+  await getNextFolderContentsPage(options, context)({ nextLink: '_api/web' })
   await queryListItems(options)<Item>({ listName: 'Tasks', viewXml: '<View/>' })
   await getListItem(options)<Item>({ listName: 'Tasks', spId: 1 })
+  const parsed: Result<Item> = await getListItem(options)({
+    listName: 'Tasks',
+    spId: 1,
+    parse: (item): Item => item as Item,
+  })
+  void parsed
   await getListItemType(options)({ listName: 'Tasks' })
   const created: Result<CreatedListItem<Item>> = await addListItem(
     options,
@@ -226,6 +238,7 @@ export type EveryType = [
   PagedIterator<GetListContentsOptions>,
   PageResult<Item>,
   PagingOptions,
+  ParseOptions<Item>,
   QueryListItemsOptions,
   RequestOptions,
   Result<Item>,

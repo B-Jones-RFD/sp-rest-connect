@@ -1,4 +1,5 @@
 import type {
+  ParseOptions,
   AddListItemActionFactory,
   AddListItemOptions,
   CreatedListItem,
@@ -7,6 +8,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { optionalParser, parseItem } from './parse.js'
 import {
   checkCallOptions,
   fields,
@@ -18,6 +20,7 @@ import {
   odataLiteral,
   safeParseCreatedItem,
   inAction,
+  success,
 } from '../utils.js'
 import { toFailure } from '../errors.js'
 import {
@@ -41,10 +44,11 @@ export const addListItem: AddListItemActionFactory = (
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https' } = options
   return async <T = Record<string, unknown>>(
-    input: AddListItemOptions
+    input: AddListItemOptions & ParseOptions<T>
   ): Promise<Result<CreatedListItem<T>>> => {
     try {
       const { request: optional, given } = checkCallOptions(input)
+      const parse = optionalParser(given)
       const requestDigest = optionalDigest(given)
       const listName = text(given, 'listName')
       const payload = fields(given, 'payload')
@@ -79,10 +83,15 @@ export const addListItem: AddListItemActionFactory = (
               body: body.data,
               ...optional,
             })
-            return inAction(
+            const created = inAction(
               'addListItem',
               safeParseCreatedItem(result)
-            ) as Result<CreatedListItem<T>>
+            )
+            if (!created.success) return created
+            const item = parseItem<T>('addListItem', created.data, parse)
+            return item.success
+              ? success({ ...item.data, Id: created.data.Id })
+              : item
           } catch (error) {
             return toFailure('addListItem', error)
           }

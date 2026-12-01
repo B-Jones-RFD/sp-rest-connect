@@ -1,4 +1,5 @@
 import type {
+  ParseOptions,
   TypedActionFactory,
   Result,
   GetListItemOptions,
@@ -6,6 +7,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { optionalParser, parseItem } from './parse.js'
 import { checkCallOptions, positiveInteger, text } from './callOptions.js'
 import {
   encodePath,
@@ -28,9 +30,12 @@ export const getListItem: TypedActionFactory<GetListItemOptions> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async <T = unknown>(input: GetListItemOptions): Promise<Result<T>> => {
+  return async <T = unknown>(
+    input: GetListItemOptions & ParseOptions<T>
+  ): Promise<Result<T>> => {
     try {
       const { request: optional, given } = checkCallOptions(input)
+      const parse = optionalParser(given)
       const listName = text(given, 'listName')
       const spId = positiveInteger(given, 'spId')
       const url = `${protocol}://${
@@ -48,7 +53,10 @@ export const getListItem: TypedActionFactory<GetListItemOptions> = (
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.get(config)
-          return inAction('getListItem', safeParseResult(res)) as Result<T>
+          const item = inAction('getListItem', safeParseResult(res))
+          return item.success
+            ? parseItem<T>('getListItem', item.data, parse)
+            : item
         } catch (error) {
           return toFailure('getListItem', error)
         }

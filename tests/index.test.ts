@@ -31,6 +31,8 @@ describe('public API', () => {
       'getFormDigestValue',
       'getListContents',
       'getNextPage',
+      'getNextListContentsPage',
+      'getNextFolderContentsPage',
       'iterateFolderContents',
       'iterateListContents',
       'queryListItems',

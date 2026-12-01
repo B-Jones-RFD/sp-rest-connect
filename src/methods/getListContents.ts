@@ -1,4 +1,5 @@
 import type {
+  ParseOptions,
   PagedActionFactory,
   PageResult,
   GetListContentsOptions,
@@ -6,6 +7,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { optionalParser, parsePage } from './parse.js'
 import { checkCallOptions, optionalParams, text } from './callOptions.js'
 import {
   encodePath,
@@ -29,10 +31,11 @@ export const getListContents: PagedActionFactory<GetListContentsOptions> = (
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async <T = unknown>(
-    input: GetListContentsOptions
+    input: GetListContentsOptions & ParseOptions<T>
   ): Promise<PageResult<T>> => {
     try {
       const { request: optional, given } = checkCallOptions(input)
+      const parse = optionalParser(given)
       const listName = text(given, 'listName')
       const params = optionalParams(given)
       const baseUrl = `${protocol}://${
@@ -52,10 +55,11 @@ export const getListContents: PagedActionFactory<GetListContentsOptions> = (
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.get(config)
-          return inAction(
+          return parsePage<T>(
             'getListContents',
-            safeParseResults(res)
-          ) as PageResult<T>
+            inAction('getListContents', safeParseResults(res)),
+            parse
+          )
         } catch (error) {
           return toFailure('getListContents', error)
         }

@@ -60,6 +60,11 @@ export const createSiteConnection: SiteConnectionFactory = (options) => {
     getAllFolderContents: methods.getAllFolderContents(options, context),
     iterateFolderContents: methods.iterateFolderContents(options, context),
     getNextPage: methods.getNextPage(options, context),
+    getNextListContentsPage: methods.getNextListContentsPage(options, context),
+    getNextFolderContentsPage: methods.getNextFolderContentsPage(
+      options,
+      context
+    ),
     queryListItems: methods.queryListItems(options, context),
     getListContents: methods.getListContents(options, context),
     getAllListContents: methods.getAllListContents(options, context),

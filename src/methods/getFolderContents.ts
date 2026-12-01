@@ -1,4 +1,5 @@
 import type {
+  ParseOptions,
   PagedActionFactory,
   PageResult,
   GetFolderContentsOptions,
@@ -6,6 +7,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { optionalParser, parsePage } from './parse.js'
 import { checkCallOptions, optionalParams, text } from './callOptions.js'
 import { encodePath, odataPath, safeParseResults, inAction } from '../utils.js'
 import { toFailure } from '../errors.js'
@@ -24,10 +26,11 @@ export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> = (
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async <T = unknown>(
-    input: GetFolderContentsOptions
+    input: GetFolderContentsOptions & ParseOptions<T>
   ): Promise<PageResult<T>> => {
     try {
       const { request: optional, given } = checkCallOptions(input)
+      const parse = optionalParser(given)
       const folder = text(given, 'folder')
       const params = optionalParams(given)
       const baseUrl = `${protocol}://${
@@ -47,10 +50,11 @@ export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> = (
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.get(config)
-          return inAction(
+          return parsePage<T>(
             'getFolderContents',
-            safeParseResults(res)
-          ) as PageResult<T>
+            inAction('getFolderContents', safeParseResults(res)),
+            parse
+          )
         } catch (error) {
           return toFailure('getFolderContents', error)
         }

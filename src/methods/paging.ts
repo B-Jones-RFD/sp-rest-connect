@@ -1,4 +1,5 @@
 import type {
+  ParseOptions,
   ConnectionContext,
   GetAllFolderContentsOptions,
   GetAllListContentsOptions,
@@ -13,7 +14,10 @@ import { toFailure } from '../errors.js'
 import { checkCallOptions, maxPages } from './callOptions.js'
 import { getListContents } from './getListContents.js'
 import { getFolderContents } from './getFolderContents.js'
-import { getNextPage } from './getNextPage.js'
+import {
+  getNextFolderContentsPage,
+  getNextListContentsPage,
+} from './getNextPage.js'
 
 async function* followPages<T>(
   first: Promise<PageResult<T>>,
@@ -56,11 +60,11 @@ export const iterateListContents = (
 ): PagedIterator<GetAllListContentsOptions> => {
   // Built once, so the options are checked when this factory is called.
   const firstPage = getListContents(options, context)
-  const nextPage = getNextPage(options, context)
+  const nextPage = getNextListContentsPage(options, context)
   // Options are read inside the generator, so a bad call yields one Failure
   // page instead of throwing.
   return async function* <T = unknown>(
-    input: GetAllListContentsOptions
+    input: GetAllListContentsOptions & ParseOptions<T>
   ): AsyncGenerator<PageResult<T>, void, undefined> {
     let pages: AsyncGenerator<PageResult<T>, void, undefined>
     try {
@@ -93,7 +97,7 @@ export const getAllListContents = (
 ) => {
   const iterate = iterateListContents(options, context)
   return async <T = unknown>(
-    query: GetAllListContentsOptions
+    query: GetAllListContentsOptions & ParseOptions<T>
   ): Promise<Result<T[]>> => {
     try {
       return await collect(iterate<T>(query))
@@ -114,9 +118,9 @@ export const iterateFolderContents = (
 ): PagedIterator<GetAllFolderContentsOptions> => {
   // Built once, so the options are checked when this factory is called.
   const firstPage = getFolderContents(options, context)
-  const nextPage = getNextPage(options, context)
+  const nextPage = getNextFolderContentsPage(options, context)
   return async function* <T = unknown>(
-    input: GetAllFolderContentsOptions
+    input: GetAllFolderContentsOptions & ParseOptions<T>
   ): AsyncGenerator<PageResult<T>, void, undefined> {
     let pages: AsyncGenerator<PageResult<T>, void, undefined>
     try {
@@ -149,7 +153,7 @@ export const getAllFolderContents = (
 ) => {
   const iterate = iterateFolderContents(options, context)
   return async <T = unknown>(
-    query: GetAllFolderContentsOptions
+    query: GetAllFolderContentsOptions & ParseOptions<T>
   ): Promise<Result<T[]>> => {
     try {
       return await collect(iterate<T>(query))

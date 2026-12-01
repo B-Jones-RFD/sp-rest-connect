@@ -93,8 +93,24 @@ export type Page<T> = Success<T[]> & { nextLink?: string }
 export type PageResult<T> = Page<T> | Failure
 
 /**
- * A read action whose item type the caller chooses. The type parameter is an
- * unchecked assertion — SharePoint's JSON is not validated against `T`.
+ * Checks the items a read returns. Accepted by every read whose item type
+ * you choose, and by `addListItem` for the created item.
+ */
+export type ParseOptions<T> = {
+  /**
+   * Checks one item and returns it typed; throw to reject it, and the call
+   * fails with `PARSE` naming the item. Without it, items are returned as
+   * `T` unchecked. A schema library's `parse` fits as is.
+   * @example
+   * connection.getListContents({ listName: 'Tasks', parse: (item) => TaskSchema.parse(item) })
+   */
+  parse?: (item: unknown) => T
+}
+
+/**
+ * A read action whose item type the caller chooses. Pass `parse` to check
+ * each item ({@link ParseOptions}); without it, `T` is an unchecked
+ * assertion and SharePoint's JSON is not validated against it.
  *
  * @example
  * type Task = { Id: number; Title: string }
@@ -102,17 +118,17 @@ export type PageResult<T> = Page<T> | Failure
  * if (res.success) res.data[0].Title // string
  */
 export type PagedAction<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => Promise<PageResult<T>>
 
-/** A read action returning an array whose item type the caller chooses (unchecked). */
+/** A read action returning an array whose item type the caller chooses; `parse` checks each item. */
 export type ItemsAction<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => Promise<Result<T[]>>
 
-/** A single-item read action whose result type the caller chooses (unchecked). */
+/** A single-item read action whose result type the caller chooses; `parse` checks the item. */
 export type TypedAction<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => Promise<Result<T>>
 
 /**
@@ -121,7 +137,7 @@ export type TypedAction<TConfig> = <T = unknown>(
  * iteration ends). Never throws.
  */
 export type PagedIterator<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => AsyncGenerator<PageResult<T>, void, undefined>
 
 /**
@@ -542,7 +558,7 @@ export type SiteConnection = {
    * `POST /_api/web/lists/GetByTitle('{listName}')/items`
    *
    * @returns `data` is the created item as SharePoint returned it, typed as
-   *   `T & { Id: number }` (unchecked beyond `Id`).
+   *   `T & { Id: number }` (unchecked beyond `Id` unless you pass `parse`).
    * @example
    * const created = await connection.addListItem<Task>({
    *   listName: 'Tasks',
@@ -626,7 +642,7 @@ export type SiteConnection = {
    *   `Failure` (no partial results).
    */
   getAllFolderContents: <T = unknown>(
-    options: GetAllFolderContentsOptions
+    options: GetAllFolderContentsOptions & ParseOptions<T>
   ) => Promise<Result<T[]>>
   /**
    * Streams folder contents one page at a time. Yields each
@@ -654,7 +670,7 @@ export type SiteConnection = {
    *
    * `GET /_api/web/lists/GetByTitle('{listName}')/items?{params}`
    *
-   * @returns `data` is the OData `value` array, typed as `T[]` (unchecked).
+   * @returns `data` is the OData `value` array, typed as `T[]`, checked by `parse` when you pass one.
    *   `nextLink` is set when SharePoint has more items than it returned;
    *   pass it to {@link SiteConnection.getNextPage}, or use
    *   {@link SiteConnection.getAllListContents}.
@@ -672,7 +688,7 @@ export type SiteConnection = {
    *   `Failure` (no partial results).
    */
   getAllListContents: <T = unknown>(
-    options: GetAllListContentsOptions
+    options: GetAllListContentsOptions & ParseOptions<T>
   ) => Promise<Result<T[]>>
   /**
    * Streams list items one page at a time. Yields each {@link PageResult};
@@ -695,7 +711,7 @@ export type SiteConnection = {
    * SQL Server and are not subject to it. Page with `<RowLimit>` in the view
    * and `pagingInfo` built from the last item's `Id`.
    *
-   * @returns `data` is the matching items, typed as `T[]` (unchecked).
+   * @returns `data` is the matching items, typed as `T[]`, checked by `parse` when you pass one.
    * @example
    * const open = await connection.queryListItems<Task>({
    *   listName: 'Tasks',
@@ -726,20 +742,38 @@ export type SiteConnection = {
    */
   batch: Action<BatchOptions, BatchResponse[]>
   /**
-   * Fetches the page a previous result's `nextLink` points at.
+   * Fetches the page a previous result's `nextLink` points at, from a list or
+   * a folder.
    *
    * `GET {nextLink}`
    *
-   * The link must be on the connection's own host; anything else is rejected
-   * with a `Failure` so credentials are never sent elsewhere.
+   * The link is resolved against the site URL and must be on the
+   * connection's own origin without user info; anything else is an
+   * `INVALID_REQUEST` failure, so credentials are never sent elsewhere.
    */
   getNextPage: PagedAction<GetNextPageOptions>
+  /**
+   * Fetches the next page of list items from a
+   * {@link SiteConnection.getListContents} result's `nextLink`. Same as
+   * `getNextPage`, with failures reported under this name.
+   *
+   * `GET {nextLink}`
+   */
+  getNextListContentsPage: PagedAction<GetNextPageOptions>
+  /**
+   * Fetches the next page of folder files from a
+   * {@link SiteConnection.getFolderContents} result's `nextLink`. Same as
+   * `getNextPage`, with failures reported under this name.
+   *
+   * `GET {nextLink}`
+   */
+  getNextFolderContentsPage: PagedAction<GetNextPageOptions>
   /**
    * Reads a single list item by `ID`.
    *
    * `GET /_api/web/lists/GetByTitle('{listName}')/items('{spId}')`
    *
-   * @returns `data` is the item object (`odata=nometadata`), typed as `T` (unchecked).
+   * @returns `data` is the item object (`odata=nometadata`), typed as `T`, checked by `parse` when you pass one.
    */
   getListItem: TypedAction<GetListItemOptions>
   /**
@@ -780,7 +814,7 @@ export type SiteConnection = {
 
 /** `addListItem`: the caller chooses the item shape; `Id` is always present. */
 export type AddListItemAction = <T = Record<string, unknown>>(
-  options: AddListItemOptions
+  options: AddListItemOptions & ParseOptions<T>
 ) => Promise<Result<CreatedListItem<T>>>
 
 /**

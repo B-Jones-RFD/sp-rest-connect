@@ -1,4 +1,5 @@
 import type {
+  ParseOptions,
   ItemsActionFactory,
   QueryListItemsOptions,
   Result,
@@ -6,6 +7,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { optionalParser, parsePage } from './parse.js'
 import {
   checkCallOptions,
   optionalDigest,
@@ -39,10 +41,11 @@ export const queryListItems: ItemsActionFactory<QueryListItemsOptions> = (
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async <T = unknown>(
-    input: QueryListItemsOptions
+    input: QueryListItemsOptions & ParseOptions<T>
   ): Promise<Result<T[]>> => {
     try {
       const { request: optional, given } = checkCallOptions(input)
+      const parse = optionalParser(given)
       const requestDigest = optionalDigest(given)
       const listName = text(given, 'listName')
       const viewXml = text(given, 'viewXml')
@@ -83,10 +86,12 @@ export const queryListItems: ItemsActionFactory<QueryListItemsOptions> = (
                 body,
                 ...optional,
               })
-              const page = inAction('queryListItems', safeParseResults(res))
-              return page.success
-                ? { success: true, data: page.data as T[] }
-                : page
+              const page = parsePage<T>(
+                'queryListItems',
+                inAction('queryListItems', safeParseResults(res)),
+                parse
+              )
+              return page.success ? { success: true, data: page.data } : page
             } catch (error) {
               return toFailure('queryListItems', error)
             }

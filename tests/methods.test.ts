@@ -111,6 +111,8 @@ describe('createSiteConnection', () => {
       'getListContents',
       'getListItem',
       'getListItemType',
+      'getNextFolderContentsPage',
+      'getNextListContentsPage',
       'getNextPage',
       'iterateFolderContents',
       'iterateListContents',
@@ -2136,5 +2138,140 @@ describe('ConnectionContext on every factory', () => {
       context
     )({ listName: 'Tasks' })
     expect(all).toStrictEqual(success([{ Id: 1 }]))
+  })
+})
+
+describe('parse', () => {
+  type Task = { Id: number; Title: string }
+  const parseTask = (item: unknown): Task => {
+    const t = item as Partial<Task>
+    if (typeof t?.Id !== 'number' || typeof t.Title !== 'string')
+      throw new Error('not a Task')
+    return { Id: t.Id, Title: t.Title }
+  }
+
+  /** Two pages of list items; the second holds `second`. */
+  const twoPages =
+    (second: unknown[]) => (req: SeenRequest, res: http.ServerResponse) => {
+      const page2 = req.url.includes('page=2')
+      res.setHeader('Content-Type', 'application/json')
+      res.end(
+        JSON.stringify(
+          page2
+            ? { value: second }
+            : {
+                value: [{ Id: 1, Title: 'A', Extra: true }],
+                'odata.nextLink': `http://${req.headers.host}${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items?page=2`,
+              }
+        )
+      )
+    }
+
+  it('returns what parse returns, keeping nextLink', async () => {
+    const { sp } = await connect(twoPages([]))
+    const page = await sp.getListContents({
+      listName: 'Tasks',
+      parse: parseTask,
+    })
+    expect(page).toMatchObject({
+      success: true,
+      data: [{ Id: 1, Title: 'A' }],
+      nextLink: expect.stringContaining('page=2'),
+    })
+  })
+
+  it('fails with PARSE naming the item parse rejects', async () => {
+    const { sp } = await connect(
+      json({ value: [{ Id: 1, Title: 'A' }, { Id: 'x' }] })
+    )
+    const result = await sp.getListContents({
+      listName: 'Tasks',
+      parse: parseTask,
+    })
+    expect(result).toStrictEqual(
+      failure(
+        'Error in getListContents: item 1 rejected by parse: not a Task',
+        'PARSE'
+      )
+    )
+  })
+
+  it('applies to every page of getAllListContents', async () => {
+    const { sp } = await connect(twoPages([{ Id: 2 }]))
+    const all = await sp.getAllListContents({
+      listName: 'Tasks',
+      parse: parseTask,
+    })
+    expect(all).toStrictEqual(
+      failure(
+        'Error in getNextListContentsPage: item 0 rejected by parse: not a Task',
+        'PARSE'
+      )
+    )
+  })
+
+  it('checks a single item and the created item', async () => {
+    const one = await connect(json({ Id: 3, Title: 'C', Extra: 1 }))
+    expect(
+      await one.sp.getListItem({ listName: 'Tasks', spId: 3, parse: parseTask })
+    ).toStrictEqual(success({ Id: 3, Title: 'C' }))
+    await one.server.close()
+    server = undefined
+
+    const created = await connect(json({ Id: 4, Title: 'D', Extra: 1 }))
+    const result = await created.sp.addListItem({
+      listName: 'Tasks',
+      requestDigest: DIGEST,
+      payload: { __metadata: { type: 'SP.Data.TasksListItem' }, Title: 'D' },
+      parse: (item) => ({ Title: (item as Task).Title }),
+    })
+    expect(result).toStrictEqual(success({ Title: 'D', Id: 4 }))
+  })
+
+  it('refuses a parse that is not a function', async () => {
+    const { sp, server } = await connect(json({ value: [] }))
+    const result = await sp.getListContents({
+      listName: 'Tasks',
+      parse: 'Task' as never,
+    })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect(server.requests).toHaveLength(0)
+  })
+})
+
+describe('getNextListContentsPage and getNextFolderContentsPage', () => {
+  const page = (req: SeenRequest, res: http.ServerResponse) => {
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ value: [req.url.includes('Files') ? 'f' : 'i'] }))
+  }
+
+  it('follow a link like getNextPage', async () => {
+    const { sp, server } = await connect(page)
+    const base = `${server.url}${SITE_PATH}/_api/web`
+    expect(
+      await sp.getNextListContentsPage({
+        nextLink: `${base}/lists/GetByTitle('Tasks')/items?$skiptoken=1`,
+      })
+    ).toStrictEqual(success(['i']))
+    expect(
+      await sp.getNextFolderContentsPage({
+        nextLink: `${base}/GetFolderByServerRelativeUrl('Docs')/Files?$skiptoken=1`,
+      })
+    ).toStrictEqual(success(['f']))
+  })
+
+  it('refuse a foreign link under their own names', async () => {
+    const { sp, server } = await connect(page)
+    for (const [name, action] of [
+      ['getNextListContentsPage', sp.getNextListContentsPage],
+      ['getNextFolderContentsPage', sp.getNextFolderContentsPage],
+    ] as const) {
+      const result = await action({ nextLink: 'https://evil.example/x' })
+      expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+      expect((result as { error: string }).error).toMatch(
+        new RegExp(`^Error in ${name}: nextLink must be on`)
+      )
+    }
+    expect(server.requests).toHaveLength(0)
   })
 })

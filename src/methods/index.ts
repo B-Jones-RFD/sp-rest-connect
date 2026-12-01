@@ -9,7 +9,11 @@ export { deleteListItem } from './deleteListItem.js'
 export { getDocumentFromLibrary } from './getDocumentFromLibrary.js'
 export { getDocumentStreamFromLibrary } from './getDocumentStreamFromLibrary.js'
 export { getFolderContents } from './getFolderContents.js'
-export { getNextPage } from './getNextPage.js'
+export {
+  getNextPage,
+  getNextListContentsPage,
+  getNextFolderContentsPage,
+} from './getNextPage.js'
 export { queryListItems } from './queryListItems.js'
 export {
   getAllListContents,
