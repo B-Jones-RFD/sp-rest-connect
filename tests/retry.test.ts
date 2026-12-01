@@ -60,6 +60,28 @@ describe('withRetry', () => {
     expect(s.calls).toHaveLength(4)
   })
 
+  it('stops waiting as soon as the signal aborts', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    try {
+      const controller = new AbortController()
+      const s = script(f('NETWORK'), success(1))
+      const pending = withRetry(
+        { baseDelayMs: 10_000, maxDelayMs: 10_000 },
+        controller.signal,
+        s.attempt
+      )
+      // Let the first attempt finish and the 10 s wait begin.
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      expect(await pending).toEqual(f('NETWORK'))
+      expect(s.calls).toHaveLength(1)
+    } finally {
+      random.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('treats retries: 0 as a single attempt', async () => {
     const s = script(f('NETWORK'), success(1))
     await withRetry({ retries: 0 }, undefined, s.attempt)

@@ -63,6 +63,26 @@ const json =
     res.end(typeof body === 'string' ? body : JSON.stringify(body))
   }
 
+/** Paged list responses: page `n` is served for `?page=n`, with a nextLink while more remain. */
+const paged =
+  (pages: unknown[][], failAt?: number) =>
+  (req: SeenRequest, res: http.ServerResponse) => {
+    const url = new URL(req.url, 'http://x')
+    const n = Number(url.searchParams.get('page') ?? '0')
+    if (failAt === n) {
+      res.statusCode = 503
+      res.end('busy')
+      return
+    }
+    const body: Record<string, unknown> = { value: pages[n] }
+    if (n + 1 < pages.length) {
+      body['odata.nextLink'] =
+        `http://${req.headers.host}${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items?page=${n + 1}`
+    }
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify(body))
+  }
+
 /** The authenticated (Type 3) leg is the request SharePoint actually serves. */
 function authenticatedLeg(s: NtlmTestServer): SeenRequest {
   const leg = s.requests.find((r) => r.ntlmType === 3)
@@ -357,6 +377,52 @@ describe('testConnection', () => {
     expect((result as { error: string }).error).toMatch(
       /^Error in testConnection: /
     )
+  })
+
+  it('reports a server that offers only NTLMv1 as PROTOCOL', async () => {
+    const { sp } = await connect(
+      json('ok'),
+      {},
+      { type2: buildType2({ flags: V2_FLAGS }) }
+    )
+    const result = await sp.testConnection({})
+    expect(result).toMatchObject({ success: false, code: 'PROTOCOL' })
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: /
+    )
+  })
+
+  it('refuses a timeout of 0 as INVALID_REQUEST before sending anything', async () => {
+    const { sp, server } = await connect(json('ok'))
+    const result = await sp.testConnection({ timeout: 0 })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: timeout must be /
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('reports an aborted signal as ABORTED', async () => {
+    const { sp } = await connect(json('ok'))
+    const result = await sp.testConnection({ signal: AbortSignal.abort() })
+    expect(result).toMatchObject({ success: false, code: 'ABORTED' })
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: /
+    )
+  })
+
+  it('is retried like a read', async () => {
+    let calls = 0
+    const { sp, server } = await connect(
+      (_req, res) => {
+        calls++
+        res.statusCode = calls === 1 ? 503 : 200
+        res.end(calls === 1 ? 'busy' : 'ok')
+      },
+      { retry: { retries: 1, baseDelayMs: 0 } }
+    )
+    expect(await sp.testConnection({})).toStrictEqual(success(undefined))
+    expect(server.requests.filter((r) => r.ntlmType === 3)).toHaveLength(2)
   })
 })
 
@@ -905,25 +971,6 @@ describe('explicit requestDigest', () => {
 
 describe('paging', () => {
   /** Serves `pages` in order; each response links to the next via odata.nextLink. */
-  const paged =
-    (pages: unknown[][], failAt?: number) =>
-    (req: SeenRequest, res: http.ServerResponse) => {
-      const url = new URL(req.url, 'http://x')
-      const n = Number(url.searchParams.get('page') ?? '0')
-      if (failAt === n) {
-        res.statusCode = 503
-        res.end('busy')
-        return
-      }
-      const body: Record<string, unknown> = { value: pages[n] }
-      if (n + 1 < pages.length) {
-        body['odata.nextLink'] =
-          `http://${req.headers.host}${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items?page=${n + 1}`
-      }
-      res.setHeader('Content-Type', 'application/json')
-      res.end(JSON.stringify(body))
-    }
-
   it('getListContents exposes nextLink and omits it on the last page', async () => {
     const { sp } = await connect(paged([[1, 2], [3]]))
     const first = await sp.getListContents<number>({ listName: 'Tasks' })
@@ -1030,6 +1077,35 @@ describe('retry', () => {
         res.end(JSON.stringify({ Id: calls }))
       }
     })()
+
+  it('stops at once when the signal aborts during the wait', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    try {
+      const { sp, server } = await connect(flaky(10), {
+        retry: { retries: 3, baseDelayMs: 5000, maxDelayMs: 5000 },
+      })
+      const controller = new AbortController()
+      const started = Date.now()
+      const pending = sp.getListItem({
+        listName: 'Tasks',
+        spId: 1,
+        signal: controller.signal,
+      })
+      // Abort once the first attempt has been answered, so the abort lands in
+      // the 5 s wait rather than in the request.
+      await vi.waitFor(() =>
+        expect(server.requests.some((r) => r.ntlmType === 3)).toBe(true)
+      )
+      await new Promise((r) => setTimeout(r, 20))
+      controller.abort()
+      const result = await pending
+      expect(Date.now() - started).toBeLessThan(2000)
+      expect(result).toMatchObject({ success: false, status: 503 })
+      expect(server.requests.filter((r) => r.ntlmType === 3)).toHaveLength(1)
+    } finally {
+      random.mockRestore()
+    }
+  })
 
   it('is off by default', async () => {
     const { sp } = await connect(flaky(1))
@@ -1980,6 +2056,109 @@ describe('per-call options', () => {
     expect(server.requests).toHaveLength(0)
   })
 
+  it('refuses options that are not an object', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    refused(await sp.getListItem('Tasks' as never), 'options')
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses a malformed requestDigest without echoing it', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    for (const requestDigest of ['', 42]) {
+      const result = await sp.deleteListItem({
+        listName: 'Tasks',
+        spId: 1,
+        requestDigest: requestDigest as string,
+      })
+      refused(result, 'requestDigest')
+      expect((result as { error: string }).error).not.toContain('42')
+    }
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses empty names and malformed values on every kind of action', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    const file = { folder: 'Docs', fileName: 'a.txt' }
+    refused(
+      await sp.addDocumentToLibrary({
+        ...file,
+        payload: Buffer.alloc(1),
+        contentLength: -1,
+      }),
+      'contentLength'
+    )
+    refused(
+      await sp.addDocumentToLibrary({
+        ...file,
+        payload: Buffer.alloc(1),
+        contentLength: 1.5,
+      }),
+      'contentLength'
+    )
+    refused(
+      await sp.deleteDocumentFromLibrary({ ...file, fileName: '' }),
+      'fileName'
+    )
+    refused(await sp.checkFolderExistsInLibrary({ folder: '' }), 'folder')
+    refused(
+      await sp.queryListItems({ listName: 'Tasks', viewXml: '' }),
+      'viewXml'
+    )
+    refused(
+      await sp.queryListItems({
+        listName: 'Tasks',
+        viewXml: '<View/>',
+        pagingInfo: 5 as never,
+      }),
+      'pagingInfo'
+    )
+    refused(await sp.getNextPage({ nextLink: '' }), 'nextLink')
+    refused(
+      await sp.addAttachmentToListItem({
+        listName: 'Tasks',
+        spId: 1,
+        fileName: 'a.txt',
+        payload: 'text' as never,
+      }),
+      'payload'
+    )
+    refused(
+      await sp.updateListItem({
+        listName: 'Tasks',
+        spId: 1,
+        patch: [] as never,
+      }),
+      'patch'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses malformed batch requests', async () => {
+    const { sp, server } = await connect(json({}))
+    refused(await sp.batch({ requests: 'GET _api/web' as never }), 'requests')
+    refused(await sp.batch({ requests: [null] as never }), 'requests[0]')
+    refused(
+      await sp.batch({ requests: [{ method: 'GET', path: '' }] }),
+      'requests[0].path'
+    )
+    refused(
+      await sp.batch({
+        requests: [
+          { method: 'GET', path: '_api/web' },
+          { method: 'GET', path: '_api/web', headers: { 'X-N': 1 as never } },
+        ],
+      }),
+      'requests[1].headers'
+    )
+    refused(
+      await sp.batch({
+        requests: [{ method: 'POST', path: '_api/web', body: [] as never }],
+      }),
+      'requests[0].body'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
   it('treats null options as none', async () => {
     const { sp } = await connect(
       json({ d: { GetContextWebInformation: { FormDigestValue: 'fd' } } })
@@ -2150,25 +2329,10 @@ describe('parse', () => {
     return { Id: t.Id, Title: t.Title }
   }
 
-  /** Two pages of list items; the second holds `second`. */
-  const twoPages =
-    (second: unknown[]) => (req: SeenRequest, res: http.ServerResponse) => {
-      const page2 = req.url.includes('page=2')
-      res.setHeader('Content-Type', 'application/json')
-      res.end(
-        JSON.stringify(
-          page2
-            ? { value: second }
-            : {
-                value: [{ Id: 1, Title: 'A', Extra: true }],
-                'odata.nextLink': `http://${req.headers.host}${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items?page=2`,
-              }
-        )
-      )
-    }
-
   it('returns what parse returns, keeping nextLink', async () => {
-    const { sp } = await connect(twoPages([]))
+    const { sp } = await connect(
+      paged([[{ Id: 1, Title: 'A', Extra: true }], []])
+    )
     const page = await sp.getListContents({
       listName: 'Tasks',
       parse: parseTask,
@@ -2176,7 +2340,7 @@ describe('parse', () => {
     expect(page).toMatchObject({
       success: true,
       data: [{ Id: 1, Title: 'A' }],
-      nextLink: expect.stringContaining('page=2'),
+      nextLink: expect.stringContaining('page=1'),
     })
   })
 
@@ -2197,7 +2361,9 @@ describe('parse', () => {
   })
 
   it('applies to every page of getAllListContents', async () => {
-    const { sp } = await connect(twoPages([{ Id: 2 }]))
+    const { sp } = await connect(
+      paged([[{ Id: 1, Title: 'A', Extra: true }], [{ Id: 2 }]])
+    )
     const all = await sp.getAllListContents({
       listName: 'Tasks',
       parse: parseTask,
@@ -2240,10 +2406,7 @@ describe('parse', () => {
 })
 
 describe('getNextListContentsPage and getNextFolderContentsPage', () => {
-  const page = (req: SeenRequest, res: http.ServerResponse) => {
-    res.setHeader('Content-Type', 'application/json')
-    res.end(JSON.stringify({ value: [req.url.includes('Files') ? 'f' : 'i'] }))
-  }
+  const page = paged([['item']])
 
   it('follow a link like getNextPage', async () => {
     const { sp, server } = await connect(page)
@@ -2252,12 +2415,12 @@ describe('getNextListContentsPage and getNextFolderContentsPage', () => {
       await sp.getNextListContentsPage({
         nextLink: `${base}/lists/GetByTitle('Tasks')/items?$skiptoken=1`,
       })
-    ).toStrictEqual(success(['i']))
+    ).toStrictEqual(success(['item']))
     expect(
       await sp.getNextFolderContentsPage({
         nextLink: `${base}/GetFolderByServerRelativeUrl('Docs')/Files?$skiptoken=1`,
       })
-    ).toStrictEqual(success(['f']))
+    ).toStrictEqual(success(['item']))
   })
 
   it('refuse a foreign link under their own names', async () => {
