@@ -1,18 +1,29 @@
-import type { Failure, FailureCode, SharePointError } from './types'
+import type { Failure, FailureCode, SharePointError } from './types.js'
+import { TransportFailure } from './transport.js'
+import { InvalidRequestError } from './methods/callOptions.js'
 
 /**
- * Thrown by the internal transport when SharePoint answers with a non-2xx
- * status. Actions convert it into a {@link Failure}; it is exported so the
- * `details` shape can be reused, not because user code should catch it.
+ * A non-2xx SharePoint response: its status, body, parsed `details` and
+ * `Retry-After`. Actions report such a response as a {@link Failure}; the
+ * class is exported so the `details` shape can be reused, not because user
+ * code should catch it.
  */
 export class SpRestError extends Error {
   readonly name = 'SpRestError'
+  /** HTTP status of the response. */
   readonly status: number
+  /** The response body, as text. */
   readonly body: string
+  /** SharePoint's `{ code, message }`, when the body carried one. */
   readonly details: SharePointError | undefined
   /** Milliseconds the server asked clients to wait (`Retry-After`), if sent. */
   readonly retryAfterMs: number | undefined
 
+  /**
+   * @param status HTTP status of the response.
+   * @param body The response body, as text; SharePoint's error is parsed from it.
+   * @param headers The response headers; `retry-after` is read from them.
+   */
   constructor(
     status: number,
     body: string,
@@ -29,7 +40,12 @@ export class SpRestError extends Error {
 
 /**
  * Parses a `Retry-After` header: either delay-seconds or an HTTP date.
- * Returns milliseconds (never negative), or `undefined` when absent/invalid.
+ *
+ * @param value The header value; the first is used when there are several.
+ * @param now The current time in milliseconds, which an HTTP date is
+ *   measured from. Defaults to `Date.now()`.
+ * @returns Milliseconds to wait (never negative), or `undefined` when the
+ *   header is absent or invalid.
  */
 export function parseRetryAfter(
   value: string | string[] | undefined,
@@ -48,7 +64,10 @@ export function parseRetryAfter(
  * Extracts SharePoint's error object from a response body. Handles both the
  * `odata=verbose` shape (`{ error: { code, message: { value } } }`) and the
  * `odata=nometadata` / `minimalmetadata` shape (`{ 'odata.error': ... }`).
- * Returns `undefined` for anything else.
+ *
+ * @param body The response body, as text.
+ * @returns `{ code, message }` as far as SharePoint gave them, or `undefined`
+ *   when the body isn't a SharePoint error.
  */
 export function parseSharePointError(
   body: unknown
@@ -92,6 +111,7 @@ const NETWORK_CODES = new Set([
 ])
 
 function classify(error: unknown): FailureCode {
+  if (error instanceof InvalidRequestError) return 'INVALID_REQUEST'
   if (error instanceof SpRestError) {
     return error.status === 401 || error.status === 403 ? 'AUTH' : 'HTTP'
   }
@@ -111,6 +131,10 @@ function classify(error: unknown): FailureCode {
 }
 
 function describe(error: unknown): string {
+  if (error instanceof TransportFailure) {
+    // Drop ntlm-handshake's own "Error in request: " so the action's prefix stands alone.
+    return error.failure.error.replace(/^Error in \w+: /, '')
+  }
   if (error instanceof SpRestError) {
     return error.details?.message
       ? `HTTP ${error.status}: ${error.details.message}`
@@ -125,6 +149,7 @@ function describe(error: unknown): string {
  * with the action name and classified by {@link FailureCode}.
  */
 export function toFailure(action: string, error: unknown): Failure {
+  if (error instanceof TransportFailure) return fromTransport(action, error)
   const failure: Failure = {
     success: false,
     error: `Error in ${action}: ${describe(error)}`,
@@ -136,5 +161,32 @@ export function toFailure(action: string, error: unknown): Failure {
     if (error.retryAfterMs !== undefined)
       failure.retryAfterMs = error.retryAfterMs
   }
+  return failure
+}
+
+/**
+ * Converts an ntlm-handshake failure. Codes carry over unchanged. For `HTTP`
+ * and `AUTH` the body (text, in ntlm-handshake's `details`) is parsed into
+ * SharePoint's `{ code, message }`, and the message reads as it always has.
+ */
+function fromTransport(action: string, error: TransportFailure): Failure {
+  const { code, status, details, retryAfterMs } = error.failure
+  if ((code === 'HTTP' || code === 'AUTH') && status !== undefined) {
+    const sp = new SpRestError(
+      status,
+      typeof details === 'string' ? details : ''
+    )
+    const failure = toFailure(action, sp)
+    failure.code = code
+    if (retryAfterMs !== undefined) failure.retryAfterMs = retryAfterMs
+    return failure
+  }
+  const failure: Failure = {
+    success: false,
+    error: `Error in ${action}: ${describe(error)}`,
+    code,
+  }
+  if (status !== undefined) failure.status = status
+  if (retryAfterMs !== undefined) failure.retryAfterMs = retryAfterMs
   return failure
 }

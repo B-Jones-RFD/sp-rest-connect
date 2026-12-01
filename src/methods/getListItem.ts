@@ -1,15 +1,22 @@
 import type {
+  ParseOptions,
   TypedActionFactory,
   Result,
   GetListItemOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
-import os from 'os'
-import { get } from '../ntlm'
-import { encodePath, odataLiteral, safeParseResult } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+} from '../types.js'
+import { createTransport } from '../transport.js'
+import { optionalParser, parseItem } from './parse.js'
+import { checkCallOptions, positiveInteger, text } from './callOptions.js'
+import {
+  encodePath,
+  odataLiteral,
+  safeParseResult,
+  inAction,
+} from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Reads a single list item by ID.
@@ -17,47 +24,48 @@ import { withRetry } from '../retry'
  * Factory form of {@link SiteConnection.getListItem}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-lists-and-list-items-with-rest
  */
-export const getListItem: TypedActionFactory<GetListItemOptions> =
-  ({
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  }) =>
-  async <T = unknown>({
-    listName,
-    spId,
-    ...optional
-  }: GetListItemOptions): Promise<Result<T>> => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`
+export const getListItem: TypedActionFactory<GetListItemOptions> = (
+  options
+) => {
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
+  return async <T = unknown>(
+    input: GetListItemOptions & ParseOptions<T>
+  ): Promise<Result<T>> => {
+    try {
+      const { request: optional, given } = checkCallOptions(input)
+      const parse = optionalParser(given)
+      const listName = text(given, 'listName')
+      const spId = positiveInteger(given, 'spId')
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`
 
-    const config = {
-      url,
-      username,
-      password,
-      workstation: hostname,
-      domain,
-      agentOptions,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await get(config)
-        return safeParseResult(res) as Result<T>
-      } catch (error) {
-        return toFailure('getListItem', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          const item = inAction('getListItem', safeParseResult(res))
+          return item.success
+            ? parseItem<T>('getListItem', item.data, parse)
+            : item
+        } catch (error) {
+          return toFailure('getListItem', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getListItem', error)
+    }
   }
+}

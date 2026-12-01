@@ -3,7 +3,7 @@ import {
   buildBatchBody,
   multipartBoundary,
   parseBatchResponse,
-} from '../src/batch'
+} from '../src/batch.js'
 
 const CRLF = '\r\n'
 

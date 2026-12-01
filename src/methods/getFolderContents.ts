@@ -1,15 +1,17 @@
 import type {
+  ParseOptions,
   PagedActionFactory,
   PageResult,
   GetFolderContentsOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
-import os from 'os'
-import { get } from '../ntlm'
-import { encodePath, odataPath, safeParseResults } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+} from '../types.js'
+import { createTransport } from '../transport.js'
+import { optionalParser, parsePage } from './parse.js'
+import { checkCallOptions, optionalParams, text } from './callOptions.js'
+import { encodePath, odataPath, safeParseResults, inAction } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Lists the files directly inside a folder. Returns the OData `value` array.
@@ -17,49 +19,51 @@ import { withRetry } from '../retry'
  * Factory form of {@link SiteConnection.getFolderContents}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
  */
-export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> =
-  ({
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  }) =>
-  async <T = unknown>({
-    folder,
-    params,
-    ...optional
-  }: GetFolderContentsOptions): Promise<PageResult<T>> => {
-    const baseUrl = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files`
-    const query = params?.toString()
-    const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
+export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> = (
+  options
+) => {
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
+  return async <T = unknown>(
+    input: GetFolderContentsOptions & ParseOptions<T>
+  ): Promise<PageResult<T>> => {
+    try {
+      const { request: optional, given } = checkCallOptions(input)
+      const parse = optionalParser(given)
+      const folder = text(given, 'folder')
+      const params = optionalParams(given)
+      const baseUrl = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files`
+      const query = params?.toString()
+      const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
 
-    const config = {
-      url,
-      username,
-      password,
-      workstation: hostname,
-      domain,
-      agentOptions,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await get(config)
-        return safeParseResults(res) as PageResult<T>
-      } catch (error) {
-        return toFailure('getFolderContents', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          return parsePage<T>(
+            'getFolderContents',
+            inAction('getFolderContents', safeParseResults(res)),
+            parse
+          )
+        } catch (error) {
+          return toFailure('getFolderContents', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getFolderContents', error)
+    }
   }
+}

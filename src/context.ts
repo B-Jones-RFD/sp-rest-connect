@@ -6,10 +6,11 @@ import type {
   RequestOptions,
   Result,
   SiteConnectionOptions,
-} from './types'
-import { getContextInfo } from './methods/getFormDigestValue'
-import { getListItemType } from './methods/getListItemType'
-import { failure, success } from './utils'
+} from './types.js'
+import { getContextInfo } from './methods/getFormDigestValue.js'
+import { getListItemType } from './methods/getListItemType.js'
+import { failure, success } from './utils.js'
+import { validateSiteConnectionOptions } from './options.js'
 
 /** Refresh the digest this long before SharePoint says it expires. */
 const REFRESH_MARGIN_MS = 60_000
@@ -76,10 +77,15 @@ function createEntityTypeCache(
  * Creates the shared per-site caches used by write actions.
  * `createSiteConnection` calls this for you; use it directly to share a
  * managed digest between standalone action factories.
+ *
+ * @param options The site and account the caches belong to.
+ * @returns A context to pass as the second argument of action factories.
+ * @throws {TypeError} When `options` are malformed.
  */
 export function createConnectionContext(
   options: SiteConnectionOptions
 ): ConnectionContext {
+  validateSiteConnectionOptions(options)
   return {
     digests: createDigestCache(options),
     entityTypes: createEntityTypeCache(options),
@@ -145,7 +151,7 @@ export async function serialiseListItem(
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload))
     return failure(
       `Error in ${action}: payload must be a plain object`,
-      'UNKNOWN'
+      'INVALID_REQUEST'
     )
   if ('__metadata' in payload) return success(JSON.stringify(payload))
 

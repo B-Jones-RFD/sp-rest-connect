@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import * as pkg from '../src'
+import * as pkg from '../src/index.js'
 
 describe('public API', () => {
   it('exports the connection factory and helpers, not the NTLM transport', () => {
@@ -24,7 +24,6 @@ describe('public API', () => {
       'createFolderInLibrary',
       'deleteDocumentFromLibrary',
       'deleteListItem',
-      'getAuthToken',
       'getDocumentFromLibrary',
       'getAllFolderContents',
       'getAllListContents',
@@ -32,11 +31,14 @@ describe('public API', () => {
       'getFormDigestValue',
       'getListContents',
       'getNextPage',
+      'getNextListContentsPage',
+      'getNextFolderContentsPage',
       'iterateFolderContents',
       'iterateListContents',
       'queryListItems',
       'getListItem',
       'getListItemType',
+      'testConnection',
       'updateListItem',
     ] as const
     for (const name of factories) expect(typeof pkg[name]).toBe('function')

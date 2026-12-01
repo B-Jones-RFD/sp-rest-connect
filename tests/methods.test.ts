@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import http from 'node:http'
-import os from 'node:os'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import {
@@ -8,21 +7,27 @@ import {
   createConnectionContext,
   addListItem,
   deleteListItem,
-} from '../src'
-import type { PageResult, SiteConnection, SiteConnectionOptions } from '../src'
-import { failure, success } from '../src/utils'
-import { formatError } from './test-utils'
+  getAllListContents,
+} from '../src/index.js'
+import type {
+  PageResult,
+  SiteConnection,
+  SiteConnectionOptions,
+} from '../src/index.js'
+import { failure, success } from '../src/utils.js'
 import {
+  buildType2,
   startNtlmServer,
+  V2_FLAGS,
   type NtlmTestServer,
   type SeenRequest,
-} from './ntlm-server'
+} from './ntlm-server.js'
 
 const CREDS = {
   username: 'User',
   password: 'Password',
   domain: 'Domain',
-  hostname: 'COMPUTER',
+  workstation: 'COMPUTER',
 }
 const SITE_PATH = '/sites/test'
 const DIGEST = 'digest-123'
@@ -36,9 +41,10 @@ afterEach(async () => {
 /** Start the NTLM test server and build a connection pointed at it. */
 async function connect(
   handler: Parameters<typeof startNtlmServer>[0],
-  overrides: Partial<SiteConnectionOptions> = {}
+  overrides: Partial<SiteConnectionOptions> = {},
+  serverOptions: Parameters<typeof startNtlmServer>[1] = {}
 ): Promise<{ sp: SiteConnection; server: NtlmTestServer }> {
-  server = await startNtlmServer(handler)
+  server = await startNtlmServer(handler, serverOptions)
   const sp = createSiteConnection({
     ...CREDS,
     protocol: 'http',
@@ -55,6 +61,26 @@ const json =
     res.statusCode = status
     res.setHeader('Content-Type', 'application/json')
     res.end(typeof body === 'string' ? body : JSON.stringify(body))
+  }
+
+/** Paged list responses: page `n` is served for `?page=n`, with a nextLink while more remain. */
+const paged =
+  (pages: unknown[][], failAt?: number) =>
+  (req: SeenRequest, res: http.ServerResponse) => {
+    const url = new URL(req.url, 'http://x')
+    const n = Number(url.searchParams.get('page') ?? '0')
+    if (failAt === n) {
+      res.statusCode = 503
+      res.end('busy')
+      return
+    }
+    const body: Record<string, unknown> = { value: pages[n] }
+    if (n + 1 < pages.length) {
+      body['odata.nextLink'] =
+        `http://${req.headers.host}${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items?page=${n + 1}`
+    }
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify(body))
   }
 
 /** The authenticated (Type 3) leg is the request SharePoint actually serves. */
@@ -98,7 +124,6 @@ describe('createSiteConnection', () => {
       'deleteListItem',
       'getAllFolderContents',
       'getAllListContents',
-      'getAuthToken',
       'getDocumentFromLibrary',
       'getDocumentStreamFromLibrary',
       'getFolderContents',
@@ -106,10 +131,13 @@ describe('createSiteConnection', () => {
       'getListContents',
       'getListItem',
       'getListItemType',
+      'getNextFolderContentsPage',
+      'getNextListContentsPage',
       'getNextPage',
       'iterateFolderContents',
       'iterateListContents',
       'queryListItems',
+      'testConnection',
       'updateListItem',
     ])
     for (const fn of Object.values(sp)) expect(typeof fn).toBe('function')
@@ -124,15 +152,15 @@ describe('createSiteConnection', () => {
     expect(type3Field(leg, T3_WORKSTATION)).toBe('COMPUTER')
   })
 
-  it('defaults domain to empty and hostname to os.hostname()', async () => {
+  it('defaults domain and workstation to empty', async () => {
     const { sp, server } = await connect(json({ Id: 1 }), {
       domain: undefined,
-      hostname: undefined,
+      workstation: undefined,
     })
     await sp.getListItem({ listName: 'Tasks', spId: 1 })
     const leg = authenticatedLeg(server)
     expect(type3Field(leg, T3_DOMAIN)).toBe('')
-    expect(type3Field(leg, T3_WORKSTATION)).toBe(os.hostname())
+    expect(type3Field(leg, T3_WORKSTATION)).toBe('')
   })
 
   it('defaults protocol to https', async () => {
@@ -173,7 +201,7 @@ describe('shared behaviour', () => {
       success: false,
       code: 'TIMEOUT',
       error: expect.stringMatching(
-        /^Error in getListItem: .*timed out after 100ms/
+        /^Error in getListItem: No response within 100 ms/
       ),
     })
   })
@@ -285,7 +313,9 @@ describe('shared behaviour', () => {
     const { sp } = await connect(json('not json'))
     await expect(
       sp.getListContents({ listName: 'Tasks' })
-    ).resolves.toStrictEqual(failure('Unable to parse not json', 'PARSE'))
+    ).resolves.toStrictEqual(
+      failure('Error in getListContents: Response is not valid JSON', 'PARSE')
+    )
   })
 })
 
@@ -330,39 +360,141 @@ describe('option validation', () => {
   })
 })
 
-describe('getAuthToken', () => {
-  it('returns the Type 3 header without completing a request', async () => {
-    const { sp, server } = await connect(json('unused'))
-    const result = await sp.getAuthToken({})
-    expect(result.success).toBe(true)
-    const token = (result as { data: string }).data
-    expect(token.startsWith('NTLM ')).toBe(true)
-    expect(Buffer.from(token.slice(5), 'base64').readUInt32LE(8)).toBe(3)
-    expect(server.requests.map((r) => r.ntlmType)).toEqual([1])
-    expect(server.requests[0].url).toBe(`${SITE_PATH}`)
+describe('testConnection', () => {
+  it('completes one authenticated GET of the site URL', async () => {
+    const { sp, server } = await connect(json('ok'))
+    const result = await sp.testConnection({})
+    expect(result).toStrictEqual(success(undefined))
+    expect(authenticatedLeg(server).method).toBe('GET')
+    expect(authenticatedLeg(server).url).toBe(`${SITE_PATH}/`)
   })
 
-  it('fails when the server does not challenge', async () => {
-    const plain = http.createServer((_req, res) => res.end('anonymous'))
-    await new Promise<void>((r) => plain.listen(0, '127.0.0.1', r))
-    const { port } = plain.address() as AddressInfo
-    try {
-      const sp = createSiteConnection({
+  it('reports rejected credentials as AUTH', async () => {
+    const { sp } = await connect(json('denied', 401))
+    const result = await sp.testConnection({})
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('AUTH')
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: /
+    )
+  })
+
+  it('reports a server that offers only NTLMv1 as PROTOCOL', async () => {
+    const { sp } = await connect(
+      json('ok'),
+      {},
+      { type2: buildType2({ flags: V2_FLAGS }) }
+    )
+    const result = await sp.testConnection({})
+    expect(result).toMatchObject({ success: false, code: 'PROTOCOL' })
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: /
+    )
+  })
+
+  it('refuses a timeout of 0 as INVALID_REQUEST before sending anything', async () => {
+    const { sp, server } = await connect(json('ok'))
+    const result = await sp.testConnection({ timeout: 0 })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: timeout must be /
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('reports an aborted signal as ABORTED', async () => {
+    const { sp } = await connect(json('ok'))
+    const result = await sp.testConnection({ signal: AbortSignal.abort() })
+    expect(result).toMatchObject({ success: false, code: 'ABORTED' })
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: /
+    )
+  })
+
+  it('is retried like a read', async () => {
+    let calls = 0
+    const { sp, server } = await connect(
+      (_req, res) => {
+        calls++
+        res.statusCode = calls === 1 ? 503 : 200
+        res.end(calls === 1 ? 'busy' : 'ok')
+      },
+      { retry: { retries: 1, baseDelayMs: 0 } }
+    )
+    expect(await sp.testConnection({})).toStrictEqual(success(undefined))
+    expect(server.requests.filter((r) => r.ntlmType === 3)).toHaveLength(2)
+  })
+})
+
+describe('NTLM handshake', () => {
+  it('splits a DOMAIN\\user username when no domain is given', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }), {
+      username: 'CORP\\Jane',
+      domain: undefined,
+    })
+    await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    const leg = authenticatedLeg(server)
+    expect(type3Field(leg, T3_USER)).toBe('Jane')
+    expect(type3Field(leg, T3_DOMAIN)).toBe('CORP')
+  })
+
+  it('takes an unchallenged answer to a request without a body', async () => {
+    const { sp } = await connect(json({ Id: 1 }), {}, { anonymous: true })
+    const result = await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    expect(result).toStrictEqual(success({ Id: 1 }))
+  })
+
+  it('fails a write with PROTOCOL, and never sends its body, when the first leg is not challenged', async () => {
+    const { sp, server } = await connect(
+      json({ Id: 1 }),
+      {},
+      { anonymous: true }
+    )
+    const result = await sp.addListItem({
+      listName: 'Tasks',
+      requestDigest: DIGEST,
+      payload: { __metadata: { type: 'SP.Data.TasksListItem' }, Title: 'A' },
+    })
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('PROTOCOL')
+    expect((result as { error: string }).error).toMatch(
+      /^Error in addListItem: /
+    )
+    for (const req of server.requests) expect(req.body.length).toBe(0)
+  })
+
+  it('reports a server that offers only NTLMv1 as PROTOCOL', async () => {
+    const { sp } = await connect(
+      json({ Id: 1 }),
+      {},
+      { type2: buildType2({ flags: V2_FLAGS }) }
+    )
+    const result = await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('PROTOCOL')
+  })
+
+  it('refuses a per-call timeout of 0 as INVALID_REQUEST before sending anything', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    const result = await sp.getListItem({
+      listName: 'Tasks',
+      spId: 1,
+      timeout: 0,
+    })
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('INVALID_REQUEST')
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('rejects an empty password at creation', () => {
+    expect(() =>
+      createSiteConnection({
         ...CREDS,
-        protocol: 'http',
-        site: `127.0.0.1:${port}`,
+        password: '',
+        site: 'sp.example.com',
         serverRelativeUrl: SITE_PATH,
       })
-      await expect(sp.getAuthToken({})).resolves.toStrictEqual(
-        failure(
-          'Error in getAuthToken: Server did not issue an NTLM challenge (HTTP 200)',
-          'UNKNOWN'
-        )
-      )
-    } finally {
-      plain.closeAllConnections()
-      await new Promise<void>((r) => plain.close(() => r()))
-    }
+    ).toThrow(TypeError)
   })
 })
 
@@ -505,7 +637,9 @@ describe('addListItem', () => {
       payload: typed,
       requestDigest: DIGEST,
     })
-    expect(result).toStrictEqual(failure('Id not in response', 'PARSE'))
+    expect(result).toStrictEqual(
+      failure('Error in addListItem: Id not in response', 'PARSE')
+    )
   })
 })
 
@@ -599,7 +733,11 @@ describe('addAttachmentToListItem', () => {
         fileName: 'a.txt',
         payload: Buffer.alloc(1),
       })
-    ).resolves.toStrictEqual(failure('ServerRelativeUrl not in response'))
+    ).resolves.toStrictEqual(
+      failure(
+        'Error in addAttachmentToListItem: ServerRelativeUrl not in response'
+      )
+    )
   })
 })
 
@@ -658,7 +796,9 @@ describe('getDocumentFromLibrary', () => {
         fileName: 'r.pdf',
         binary: false,
       })
-    ).resolves.toStrictEqual(formatError)
+    ).resolves.toStrictEqual(
+      failure('Error in getDocumentFromLibrary: Incorrect response format')
+    )
   })
 })
 
@@ -831,25 +971,6 @@ describe('explicit requestDigest', () => {
 
 describe('paging', () => {
   /** Serves `pages` in order; each response links to the next via odata.nextLink. */
-  const paged =
-    (pages: unknown[][], failAt?: number) =>
-    (req: SeenRequest, res: http.ServerResponse) => {
-      const url = new URL(req.url, 'http://x')
-      const n = Number(url.searchParams.get('page') ?? '0')
-      if (failAt === n) {
-        res.statusCode = 503
-        res.end('busy')
-        return
-      }
-      const body: Record<string, unknown> = { value: pages[n] }
-      if (n + 1 < pages.length) {
-        body['odata.nextLink'] =
-          `http://${req.headers.host}${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items?page=${n + 1}`
-      }
-      res.setHeader('Content-Type', 'application/json')
-      res.end(JSON.stringify(body))
-    }
-
   it('getListContents exposes nextLink and omits it on the last page', async () => {
     const { sp } = await connect(paged([[1, 2], [3]]))
     const first = await sp.getListContents<number>({ listName: 'Tasks' })
@@ -869,15 +990,32 @@ describe('paging', () => {
     })
     expect(result).toMatchObject({
       success: false,
-      code: 'UNKNOWN',
+      code: 'INVALID_REQUEST',
       error: expect.stringContaining('nextLink must be on'),
     })
   })
 
-  it('getNextPage rejects an unparsable link without throwing', async () => {
-    const { sp } = await connect(paged([[1]]))
-    const result = await sp.getNextPage({ nextLink: 'not a url' })
-    expect(result.success).toBe(false)
+  it('getNextPage refuses an unparsable link', async () => {
+    const { sp, server } = await connect(paged([[1]]))
+    const result = await sp.getNextPage({ nextLink: 'http://[' })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('getNextPage refuses a link carrying user info, without echoing it', async () => {
+    const { sp, server } = await connect(paged([[1]]))
+    const nextLink = `${server.url.replace('://', '://jsmith:hunter2@')}${SITE_PATH}/_api/web/lists`
+    const result = await sp.getNextPage({ nextLink })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((result as { error: string }).error).not.toContain('hunter2')
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('getNextPage resolves a relative link against the site', async () => {
+    const { sp, server } = await connect(paged([[1], [2]]))
+    const result = await sp.getNextPage<number>({ nextLink: '_api/web/lists' })
+    expect(result.success).toBe(true)
+    expect(authenticatedLeg(server).url).toBe(`${SITE_PATH}/_api/web/lists`)
   })
 
   it('getAllListContents concatenates every page', async () => {
@@ -939,6 +1077,35 @@ describe('retry', () => {
         res.end(JSON.stringify({ Id: calls }))
       }
     })()
+
+  it('stops at once when the signal aborts during the wait', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    try {
+      const { sp, server } = await connect(flaky(10), {
+        retry: { retries: 3, baseDelayMs: 5000, maxDelayMs: 5000 },
+      })
+      const controller = new AbortController()
+      const started = Date.now()
+      const pending = sp.getListItem({
+        listName: 'Tasks',
+        spId: 1,
+        signal: controller.signal,
+      })
+      // Abort once the first attempt has been answered, so the abort lands in
+      // the 5 s wait rather than in the request.
+      await vi.waitFor(() =>
+        expect(server.requests.some((r) => r.ntlmType === 3)).toBe(true)
+      )
+      await new Promise((r) => setTimeout(r, 20))
+      controller.abort()
+      const result = await pending
+      expect(Date.now() - started).toBeLessThan(2000)
+      expect(result).toMatchObject({ success: false, status: 503 })
+      expect(server.requests.filter((r) => r.ntlmType === 3)).toHaveLength(1)
+    } finally {
+      random.mockRestore()
+    }
+  })
 
   it('is off by default', async () => {
     const { sp } = await connect(flaky(1))
@@ -1315,7 +1482,7 @@ describe('object payloads', () => {
         listName: 'Tasks',
         payload: bad as unknown as Record<string, unknown>,
       })
-      expect(result).toMatchObject({ success: false, code: 'UNKNOWN' })
+      expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
     }
     expect(server.requests).toHaveLength(0)
   })
@@ -1636,7 +1803,8 @@ describe('batch', () => {
     expect(seen).toEqual([
       `GET ${server.url}${SITE_PATH}/_api/web/lists/GetByTitle('T')/items?$top=1 `,
       `POST ${server.url}${SITE_PATH}/_api/web/lists/GetByTitle('T')/items {"Title":"A"}`,
-      `MERGE ${server.url}${SITE_PATH}/_api/web/lists/GetByTitle('T')/items(9) {"Title":"B"}`,
+      // A leading slash is the server root, by URL rules.
+      `MERGE ${server.url}/_api/web/lists/GetByTitle('T')/items(9) {"Title":"B"}`,
       `GET ${server.url}${SITE_PATH}/_api/web/lists `,
     ])
     const outer = writes(server).find((w) => w.url.includes('$batch'))!
@@ -1680,7 +1848,22 @@ describe('batch', () => {
     const result = await sp.batch({
       requests: [{ method: 'GET', path: 'https://evil.example/_api/web' }],
     })
-    expect(result).toMatchObject({ success: false, code: 'UNKNOWN' })
+    expect(result).toMatchObject({
+      success: false,
+      code: 'INVALID_REQUEST',
+      error: expect.stringContaining('requests[0].path must be on'),
+    })
+    const withUser = await sp.batch({
+      requests: [
+        { method: 'GET', path: '_api/web' },
+        {
+          method: 'GET',
+          path: server.url.replace('://', '://jsmith:hunter2@') + '/_api/web',
+        },
+      ],
+    })
+    expect(withUser).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((withUser as { error: string }).error).not.toContain('hunter2')
     expect(server.requests).toHaveLength(0)
   })
 
@@ -1720,5 +1903,538 @@ describe('batch', () => {
       code: 'PARSE',
       error: 'Error in batch: expected 2 responses, received 1',
     })
+  })
+})
+
+describe('actions never throw or reject', () => {
+  // Actions that have no required parameters, so null options can succeed.
+  const OPTIONAL_ONLY = new Set(['getFormDigestValue', 'testConnection'])
+
+  it('resolves to a Failure for null options on every action', async () => {
+    const { sp } = await connect(json({}))
+    for (const [name, action] of Object.entries(sp)) {
+      if (name.startsWith('iterate')) {
+        const iterator = (
+          action as (o: unknown) => AsyncGenerator<PageResult<unknown>>
+        )(null)
+        const first = await iterator.next()
+        expect(first.value?.success, name).toBe(false)
+        continue
+      }
+      const call = (action as (o: unknown) => Promise<{ success: boolean }>)(
+        null
+      )
+      await expect(call, name).resolves.toHaveProperty('success')
+      if (!OPTIONAL_ONLY.has(name))
+        expect((await call).success, name).toBe(false)
+    }
+  })
+
+  it('resolves to a Failure for a wrongly typed parameter', async () => {
+    const { sp } = await connect(json({}))
+    const result = await sp.getListItem({
+      listName: 42 as unknown as string,
+      spId: 1,
+    })
+    expect(result.success).toBe(false)
+    expect((result as { error: string }).error).toMatch(
+      /^Error in getListItem: /
+    )
+  })
+
+  it('resolves to a Failure when retryOn throws', async () => {
+    const { sp } = await connect(json('busy', 503), {
+      retry: {
+        retries: 2,
+        baseDelayMs: 1,
+        retryOn: () => {
+          throw new Error('retryOn broke')
+        },
+      },
+    })
+    const result = await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    expect(result.success).toBe(false)
+    expect((result as { error: string }).error).toBe(
+      'Error in getListItem: retryOn broke'
+    )
+  })
+
+  it('getAll… neither throws nor rejects for null options', async () => {
+    const { sp } = await connect(json({}))
+    let call: Promise<{ success: boolean }> | undefined
+    expect(() => {
+      call = sp.getAllListContents(null as never)
+    }).not.toThrow()
+    await expect(call).resolves.toMatchObject({ success: false })
+    await expect(sp.getAllFolderContents(null as never)).resolves.toMatchObject(
+      { success: false }
+    )
+  })
+})
+
+describe('per-call options', () => {
+  const refused = (result: unknown, option: string) => {
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((result as { error: string }).error).toMatch(
+      new RegExp(`^Error in \\w+: ${option.replace(/[[\]]/g, '\\$&')} must be `)
+    )
+  }
+
+  it('refuses a malformed timeout before sending anything', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    for (const timeout of [0, -5, 1.5, '100'])
+      refused(
+        await sp.getListItem({
+          listName: 'Tasks',
+          spId: 1,
+          timeout: timeout as number,
+        }),
+        'timeout'
+      )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses a signal that is not an AbortSignal', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    refused(
+      await sp.getListItem({
+        listName: 'Tasks',
+        spId: 1,
+        signal: { aborted: false } as AbortSignal,
+      }),
+      'signal'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses missing or malformed parameters', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    refused(await sp.getListItem({ spId: 1 } as never), 'listName')
+    refused(await sp.getListItem({ listName: 'Tasks', spId: 0 }), 'spId')
+    refused(
+      await sp.addListItem({ listName: 'Tasks', payload: 'x' as never }),
+      'payload'
+    )
+    refused(
+      await sp.addDocumentToLibrary({
+        folder: 'Docs',
+        fileName: 'a.txt',
+        payload: 'x' as never,
+      }),
+      'payload'
+    )
+    refused(
+      await sp.getDocumentFromLibrary({
+        folder: 'Docs',
+        fileName: 'a.txt',
+        binary: 'yes' as never,
+      }),
+      'binary'
+    )
+    refused(
+      await sp.getListContents({
+        listName: 'Tasks',
+        params: '$top=5' as never,
+      }),
+      'params'
+    )
+    refused(
+      await sp.batch({
+        requests: [{ method: 'PUT', path: '_api/web' }] as never,
+      }),
+      'requests[0].method'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses a maxPages that is not a positive integer', async () => {
+    const { sp, server } = await connect(json({ value: [] }))
+    refused(
+      await sp.getAllListContents({ listName: 'Tasks', maxPages: 0 }),
+      'maxPages'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses options that are not an object', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    refused(await sp.getListItem('Tasks' as never), 'options')
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses a malformed requestDigest without echoing it', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    for (const requestDigest of ['', 42]) {
+      const result = await sp.deleteListItem({
+        listName: 'Tasks',
+        spId: 1,
+        requestDigest: requestDigest as string,
+      })
+      refused(result, 'requestDigest')
+      expect((result as { error: string }).error).not.toContain('42')
+    }
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses empty names and malformed values on every kind of action', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    const file = { folder: 'Docs', fileName: 'a.txt' }
+    refused(
+      await sp.addDocumentToLibrary({
+        ...file,
+        payload: Buffer.alloc(1),
+        contentLength: -1,
+      }),
+      'contentLength'
+    )
+    refused(
+      await sp.addDocumentToLibrary({
+        ...file,
+        payload: Buffer.alloc(1),
+        contentLength: 1.5,
+      }),
+      'contentLength'
+    )
+    refused(
+      await sp.deleteDocumentFromLibrary({ ...file, fileName: '' }),
+      'fileName'
+    )
+    refused(await sp.checkFolderExistsInLibrary({ folder: '' }), 'folder')
+    refused(
+      await sp.queryListItems({ listName: 'Tasks', viewXml: '' }),
+      'viewXml'
+    )
+    refused(
+      await sp.queryListItems({
+        listName: 'Tasks',
+        viewXml: '<View/>',
+        pagingInfo: 5 as never,
+      }),
+      'pagingInfo'
+    )
+    refused(await sp.getNextPage({ nextLink: '' }), 'nextLink')
+    refused(
+      await sp.addAttachmentToListItem({
+        listName: 'Tasks',
+        spId: 1,
+        fileName: 'a.txt',
+        payload: 'text' as never,
+      }),
+      'payload'
+    )
+    refused(
+      await sp.updateListItem({
+        listName: 'Tasks',
+        spId: 1,
+        patch: [] as never,
+      }),
+      'patch'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses malformed batch requests', async () => {
+    const { sp, server } = await connect(json({}))
+    refused(await sp.batch({ requests: 'GET _api/web' as never }), 'requests')
+    refused(await sp.batch({ requests: [null] as never }), 'requests[0]')
+    refused(
+      await sp.batch({ requests: [{ method: 'GET', path: '' }] }),
+      'requests[0].path'
+    )
+    refused(
+      await sp.batch({
+        requests: [
+          { method: 'GET', path: '_api/web' },
+          { method: 'GET', path: '_api/web', headers: { 'X-N': 1 as never } },
+        ],
+      }),
+      'requests[1].headers'
+    )
+    refused(
+      await sp.batch({
+        requests: [{ method: 'POST', path: '_api/web', body: [] as never }],
+      }),
+      'requests[0].body'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('treats null options as none', async () => {
+    const { sp } = await connect(
+      json({ d: { GetContextWebInformation: { FormDigestValue: 'fd' } } })
+    )
+    await expect(sp.getFormDigestValue(null as never)).resolves.toStrictEqual(
+      success('fd')
+    )
+  })
+
+  it('ignores options it does not know, so a call cannot be sent elsewhere', async () => {
+    const elsewhere = await startNtlmServer(json({ Id: 2 }))
+    try {
+      const { sp, server } = await connect(json({ Id: 1 }))
+      const result = await sp.getListItem({
+        listName: 'Tasks',
+        spId: 1,
+        url: `${elsewhere.url}/steal`,
+        username: 'Other',
+        headers: { Accept: 'text/plain' },
+      } as never)
+      expect(result).toStrictEqual(success({ Id: 1 }))
+      expect(elsewhere.requests).toHaveLength(0)
+      expect(authenticatedLeg(server).headers.accept).toBe(
+        'application/json; odata=nometadata'
+      )
+      expect(type3Field(authenticatedLeg(server), T3_USER)).toBe('User')
+    } finally {
+      await elsewhere.close()
+    }
+  })
+})
+
+describe('PARSE failures', () => {
+  it('carry the action name and never the response body', async () => {
+    const { sp } = await connect(json('secret-looking body that is not json'))
+    const calls: [string, Promise<unknown>][] = [
+      ['getListContents', sp.getListContents({ listName: 'Tasks' })],
+      ['getListItem', sp.getListItem({ listName: 'Tasks', spId: 1 })],
+      ['getListItemType', sp.getListItemType({ listName: 'Tasks' })],
+      ['getFolderContents', sp.getFolderContents({ folder: 'Docs' })],
+      [
+        'checkFolderExistsInLibrary',
+        sp.checkFolderExistsInLibrary({ folder: 'Docs' }),
+      ],
+      ['getFormDigestValue', sp.getFormDigestValue({})],
+    ]
+    for (const [name, call] of calls) {
+      const result = (await call) as {
+        success: boolean
+        error: string
+        code: string
+      }
+      expect(result.success, name).toBe(false)
+      expect(result.code, name).toBe('PARSE')
+      expect(result.error, name).toMatch(new RegExp(`^Error in ${name}: `))
+      expect(result.error, name).not.toContain('secret-looking')
+    }
+  })
+})
+
+describe('connection option validation', () => {
+  const base: SiteConnectionOptions = {
+    ...CREDS,
+    site: 'sp.test',
+    serverRelativeUrl: SITE_PATH,
+  }
+
+  it('names the option and the value it got', () => {
+    const cases: [
+      Partial<Record<keyof SiteConnectionOptions, unknown>>,
+      RegExp,
+    ][] = [
+      [
+        { username: '' },
+        /^SiteConnectionOptions\.username must be a non-empty string \(got ''\)$/,
+      ],
+      [
+        { site: 42 },
+        /^SiteConnectionOptions\.site must be a non-empty string \(got 42\)$/,
+      ],
+      [
+        { serverRelativeUrl: null },
+        /^SiteConnectionOptions\.serverRelativeUrl must be a string \(got null\)$/,
+      ],
+      [
+        { protocol: 'ftp' },
+        /^SiteConnectionOptions\.protocol must be 'http' or 'https' \(got 'ftp'\)$/,
+      ],
+      [
+        { domain: 7 },
+        /^SiteConnectionOptions\.domain must be a string \(got 7\)$/,
+      ],
+      [
+        { workstation: false },
+        /^SiteConnectionOptions\.workstation must be a string \(got false\)$/,
+      ],
+      [
+        { agentOptions: 'ca' },
+        /^SiteConnectionOptions\.agentOptions must be an object \(got 'ca'\)$/,
+      ],
+      [
+        { retry: [] },
+        /^SiteConnectionOptions\.retry must be an object \(got an array\)$/,
+      ],
+      [
+        { retry: { retries: -1 } },
+        /^SiteConnectionOptions\.retry\.retries must be a non-negative integer \(got -1\)$/,
+      ],
+      [
+        { retry: { maxDelayMs: 'x' } },
+        /^SiteConnectionOptions\.retry\.maxDelayMs must be a non-negative number of milliseconds \(got 'x'\)$/,
+      ],
+      [
+        { retry: { retryOn: true } },
+        /^SiteConnectionOptions\.retry\.retryOn must be a function \(got true\)$/,
+      ],
+    ]
+    for (const [override, message] of cases)
+      expect(() =>
+        createSiteConnection({ ...base, ...override } as SiteConnectionOptions)
+      ).toThrow(message)
+  })
+
+  it('never repeats the password', () => {
+    expect(() =>
+      createSiteConnection({ ...base, password: 12345 as never })
+    ).toThrow(/^SiteConnectionOptions\.password must be a non-empty string$/)
+  })
+
+  it('throws from standalone factories and createConnectionContext', () => {
+    expect(() => addListItem(null as never)).toThrow(
+      /^SiteConnectionOptions must be an object \(got null\)$/
+    )
+    expect(() => deleteListItem({ ...base, site: '' })).toThrow(TypeError)
+    expect(() => createConnectionContext({ ...base, username: '' })).toThrow(
+      TypeError
+    )
+    expect(() => getAllListContents({ ...base, retry: 5 as never })).toThrow(
+      TypeError
+    )
+  })
+})
+
+describe('ConnectionContext on every factory', () => {
+  it('lets read factories share a context with write factories', async () => {
+    const { server } = await connect(json({ value: [{ Id: 1 }] }))
+    const options: SiteConnectionOptions = {
+      ...CREDS,
+      protocol: 'http',
+      site: server.url.replace(/^http:\/\//, ''),
+      serverRelativeUrl: SITE_PATH,
+    }
+    const context = createConnectionContext(options)
+    const all = await getAllListContents(
+      options,
+      context
+    )({ listName: 'Tasks' })
+    expect(all).toStrictEqual(success([{ Id: 1 }]))
+  })
+})
+
+describe('parse', () => {
+  type Task = { Id: number; Title: string }
+  const parseTask = (item: unknown): Task => {
+    const t = item as Partial<Task>
+    if (typeof t?.Id !== 'number' || typeof t.Title !== 'string')
+      throw new Error('not a Task')
+    return { Id: t.Id, Title: t.Title }
+  }
+
+  it('returns what parse returns, keeping nextLink', async () => {
+    const { sp } = await connect(
+      paged([[{ Id: 1, Title: 'A', Extra: true }], []])
+    )
+    const page = await sp.getListContents({
+      listName: 'Tasks',
+      parse: parseTask,
+    })
+    expect(page).toMatchObject({
+      success: true,
+      data: [{ Id: 1, Title: 'A' }],
+      nextLink: expect.stringContaining('page=1'),
+    })
+  })
+
+  it('fails with PARSE naming the item parse rejects', async () => {
+    const { sp } = await connect(
+      json({ value: [{ Id: 1, Title: 'A' }, { Id: 'x' }] })
+    )
+    const result = await sp.getListContents({
+      listName: 'Tasks',
+      parse: parseTask,
+    })
+    expect(result).toStrictEqual(
+      failure(
+        'Error in getListContents: item 1 rejected by parse: not a Task',
+        'PARSE'
+      )
+    )
+  })
+
+  it('applies to every page of getAllListContents', async () => {
+    const { sp } = await connect(
+      paged([[{ Id: 1, Title: 'A', Extra: true }], [{ Id: 2 }]])
+    )
+    const all = await sp.getAllListContents({
+      listName: 'Tasks',
+      parse: parseTask,
+    })
+    expect(all).toStrictEqual(
+      failure(
+        'Error in getNextListContentsPage: item 0 rejected by parse: not a Task',
+        'PARSE'
+      )
+    )
+  })
+
+  it('checks a single item and the created item', async () => {
+    const one = await connect(json({ Id: 3, Title: 'C', Extra: 1 }))
+    expect(
+      await one.sp.getListItem({ listName: 'Tasks', spId: 3, parse: parseTask })
+    ).toStrictEqual(success({ Id: 3, Title: 'C' }))
+    await one.server.close()
+    server = undefined
+
+    const created = await connect(json({ Id: 4, Title: 'D', Extra: 1 }))
+    const result = await created.sp.addListItem({
+      listName: 'Tasks',
+      requestDigest: DIGEST,
+      payload: { __metadata: { type: 'SP.Data.TasksListItem' }, Title: 'D' },
+      parse: (item) => ({ Title: (item as Task).Title }),
+    })
+    expect(result).toStrictEqual(success({ Title: 'D', Id: 4 }))
+  })
+
+  it('refuses a parse that is not a function', async () => {
+    const { sp, server } = await connect(json({ value: [] }))
+    const result = await sp.getListContents({
+      listName: 'Tasks',
+      parse: 'Task' as never,
+    })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect(server.requests).toHaveLength(0)
+  })
+})
+
+describe('getNextListContentsPage and getNextFolderContentsPage', () => {
+  const page = paged([['item']])
+
+  it('follow a link like getNextPage', async () => {
+    const { sp, server } = await connect(page)
+    const base = `${server.url}${SITE_PATH}/_api/web`
+    expect(
+      await sp.getNextListContentsPage({
+        nextLink: `${base}/lists/GetByTitle('Tasks')/items?$skiptoken=1`,
+      })
+    ).toStrictEqual(success(['item']))
+    expect(
+      await sp.getNextFolderContentsPage({
+        nextLink: `${base}/GetFolderByServerRelativeUrl('Docs')/Files?$skiptoken=1`,
+      })
+    ).toStrictEqual(success(['item']))
+  })
+
+  it('refuse a foreign link under their own names', async () => {
+    const { sp, server } = await connect(page)
+    for (const [name, action] of [
+      ['getNextListContentsPage', sp.getNextListContentsPage],
+      ['getNextFolderContentsPage', sp.getNextFolderContentsPage],
+    ] as const) {
+      const result = await action({ nextLink: 'https://evil.example/x' })
+      expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+      expect((result as { error: string }).error).toMatch(
+        new RegExp(`^Error in ${name}: nextLink must be on`)
+      )
+    }
+    expect(server.requests).toHaveLength(0)
   })
 })

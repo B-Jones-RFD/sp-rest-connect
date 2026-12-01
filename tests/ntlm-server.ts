@@ -1,11 +1,25 @@
 /**
  * Minimal in-process NTLM server for integration tests. Replies 401 + Type 2
  * to any request that does not carry a Type 3 token, then serves the handler
- * once a well-formed Type 3 arrives on the same socket.
+ * once a Type 3 arrives. It does not verify the Type 3: ntlm-handshake's own
+ * tests cover the protocol; these cover the actions on top of it.
  */
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { NTLM_FLAGS } from '../src/ntlm/messages'
+
+/** NTLM negotiate flags ([MS-NLMP] 2.2.2.5) the fake challenge sets. */
+const NTLM_FLAGS = {
+  NegotiateUnicode: 0x00000001,
+  RequestTarget: 0x00000004,
+  NegotiateNTLM: 0x00000200,
+  NegotiateAlwaysSign: 0x00008000,
+  TargetTypeServer: 0x00020000,
+  NegotiateExtendedSecurity: 0x00080000,
+  NegotiateTargetInfo: 0x00800000,
+  NegotiateVersion: 0x02000000,
+  Negotiate128: 0x20000000,
+  Negotiate56: 0x80000000,
+} as const
 
 export const SERVER_CHALLENGE = Buffer.from('0123456789abcdef', 'hex')
 export const TARGET_INFO = Buffer.from(

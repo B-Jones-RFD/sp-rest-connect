@@ -3,17 +3,18 @@ import type {
   GetDocumentFromLibraryOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
-import os from 'os'
-import { get } from '../ntlm'
+} from '../types.js'
+import { createTransport } from '../transport.js'
+import { checkCallOptions, optionalFlag, text } from './callOptions.js'
 import {
   encodePath,
   odataLiteral,
   odataPath,
   safeParseDocument,
-} from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+  inAction,
+} from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Downloads a file as a `Buffer`.
@@ -21,48 +22,49 @@ import { withRetry } from '../retry'
  * Factory form of {@link SiteConnection.getDocumentFromLibrary}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
  */
 export const getDocumentFromLibrary: ActionFactory<
   GetDocumentFromLibraryOptions,
   Buffer
-> =
-  ({
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  }) =>
-  async ({ folder, fileName, binary = true, ...optional }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files('${odataLiteral(fileName)}')/$value`
+> = (options) => {
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
+  return async (input) => {
+    try {
+      const { request: optional, given } = checkCallOptions(input)
+      const folder = text(given, 'folder')
+      const fileName = text(given, 'fileName')
+      const binary = optionalFlag(given, 'binary') ?? true
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files('${odataLiteral(fileName)}')/$value`
 
-    const config = {
-      url,
-      username,
-      password,
-      workstation: hostname,
-      domain,
-      agentOptions,
-      headers: {
-        Accept: 'application/json; odata=verbose',
-      },
-      binary,
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await get(config)
-        const document = safeParseDocument(res)
-        return document
-      } catch (error) {
-        return toFailure('getDocumentFromLibrary', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=verbose',
+        },
+        binary,
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          const document = inAction(
+            'getDocumentFromLibrary',
+            safeParseDocument(res)
+          )
+          return document
+        } catch (error) {
+          return toFailure('getDocumentFromLibrary', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getDocumentFromLibrary', error)
+    }
   }
+}

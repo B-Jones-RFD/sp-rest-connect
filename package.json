@@ -3,20 +3,13 @@
   "version": "5.1.1",
   "description": "Use SharePoint REST Services to interact with lists and document libraries",
   "private": false,
-  "type": "commonjs",
+  "type": "module",
   "main": "./dist/index.js",
-  "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": {
-        "types": "./dist/index.d.mts",
-        "default": "./dist/index.mjs"
-      },
-      "require": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      }
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "files": [
@@ -26,11 +19,12 @@
   "scripts": {
     "dev": "vitest",
     "test": "vitest run",
-    "build": "tsup src/index.ts --format cjs,esm --dts",
-    "lint": "tsc",
-    "ci": "pnpm run lint && pnpm run test && pnpm run build && pnpm run check:package",
+    "build": "tsdown",
+    "lint": "tsc -p . && tsc -p tests && tsc -p examples",
+    "ci": "pnpm run lint && pnpm run test && pnpm run build && pnpm run check:package && pnpm run check:types-floor",
     "release": "pnpm run build && changeset publish",
-    "check:package": "publint && attw --pack . --profile node16",
+    "check:package": "publint && pnpm pack --out node_modules/.cache/attw/package.tgz && attw node_modules/.cache/attw/package.tgz --profile esm-only",
+    "check:types-floor": "node node_modules/typescript-floor/bin/tsc -p tests/floor",
     "docs": "typedoc"
   },
   "keywords": [
@@ -47,9 +41,15 @@
   ],
   "author": "B-Jones-RFD",
   "license": "MIT",
-  "packageManager": "pnpm@10.12.1",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^11.28.11",
+      "onFail": "download"
+    }
+  },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "publishConfig": {
     "access": "public",
@@ -69,10 +69,15 @@
     "@types/node": "^22.0.0",
     "prettier": "^3.9.10",
     "publint": "^0.3.25",
-    "tsup": "^9.0.0",
+    "tsdown": "^0.23.7",
     "typedoc": "^0.28.20",
-    "typescript": "^5.9.0",
+    "typescript": "^6.0.3",
+    "typescript-floor": "npm:typescript@~5.8.0",
+    "unrun": "^0.3.1",
     "vite": "^8.3.3",
     "vitest": "^5.0.3"
+  },
+  "dependencies": {
+    "@b-jones-rfd/ntlm-handshake": "^1.0.0"
   }
 }

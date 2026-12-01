@@ -1,53 +1,9 @@
-import type { SiteConnectionFactory, SiteConnectionOptions } from './types'
-import * as methods from './methods'
-import { createConnectionContext } from './context'
+import type { SiteConnectionFactory, SiteConnectionOptions } from './types.js'
+import * as methods from './methods/index.js'
+import { createConnectionContext } from './context.js'
+import { validateSiteConnectionOptions } from './options.js'
 
-/**
- * Checks the shape of connection options and throws a `TypeError` describing
- * the first problem found. Catches the misconfigurations that would otherwise
- * surface later as an opaque 404 or connection error on the first request.
- */
-export function validateSiteConnectionOptions(
-  options: SiteConnectionOptions
-): void {
-  const { username, password, site, serverRelativeUrl, protocol } = options
-  if (typeof username !== 'string' || username.length === 0)
-    throw new TypeError(
-      'SiteConnectionOptions.username must be a non-empty string'
-    )
-  if (typeof password !== 'string')
-    throw new TypeError('SiteConnectionOptions.password must be a string')
-  if (typeof site !== 'string' || site.length === 0)
-    throw new TypeError('SiteConnectionOptions.site must be a non-empty string')
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(site))
-    throw new TypeError(
-      `SiteConnectionOptions.site must be a host name without a protocol (got '${site}'); set 'protocol' separately`
-    )
-  if (site.includes('/'))
-    throw new TypeError(
-      `SiteConnectionOptions.site must be a host name without a path (got '${site}'); put the path in 'serverRelativeUrl'`
-    )
-  if (typeof serverRelativeUrl !== 'string')
-    throw new TypeError(
-      'SiteConnectionOptions.serverRelativeUrl must be a string'
-    )
-  if (serverRelativeUrl.length > 0 && !serverRelativeUrl.startsWith('/'))
-    throw new TypeError(
-      `SiteConnectionOptions.serverRelativeUrl must start with '/' (got '${serverRelativeUrl}')`
-    )
-  if (serverRelativeUrl.length > 1 && serverRelativeUrl.endsWith('/'))
-    throw new TypeError(
-      `SiteConnectionOptions.serverRelativeUrl must not end with '/' (got '${serverRelativeUrl}')`
-    )
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(serverRelativeUrl))
-    throw new TypeError(
-      `SiteConnectionOptions.serverRelativeUrl must be a server-relative path, not a full URL (got '${serverRelativeUrl}')`
-    )
-  if (protocol !== undefined && protocol !== 'http' && protocol !== 'https')
-    throw new TypeError(
-      `SiteConnectionOptions.protocol must be 'http' or 'https' (got '${String(protocol)}')`
-    )
-}
+export { validateSiteConnectionOptions } from './options.js'
 
 /**
  * Binds every action to one SharePoint site.
@@ -84,27 +40,38 @@ export const createSiteConnection: SiteConnectionFactory = (options) => {
     addDocumentToLibrary: methods.addDocumentToLibrary(options, context),
     addListItem: methods.addListItem(options, context),
     batch: methods.batch(options, context),
-    checkFolderExistsInLibrary: methods.checkFolderExistsInLibrary(options),
+    checkFolderExistsInLibrary: methods.checkFolderExistsInLibrary(
+      options,
+      context
+    ),
     createFolderInLibrary: methods.createFolderInLibrary(options, context),
     deleteDocumentFromLibrary: methods.deleteDocumentFromLibrary(
       options,
       context
     ),
     deleteListItem: methods.deleteListItem(options, context),
-    getAuthToken: methods.getAuthToken(options),
-    getFormDigestValue: methods.getFormDigestValue(options),
-    getDocumentFromLibrary: methods.getDocumentFromLibrary(options),
-    getDocumentStreamFromLibrary: methods.getDocumentStreamFromLibrary(options),
-    getFolderContents: methods.getFolderContents(options),
-    getAllFolderContents: methods.getAllFolderContents(options),
-    iterateFolderContents: methods.iterateFolderContents(options),
-    getNextPage: methods.getNextPage(options),
+    getFormDigestValue: methods.getFormDigestValue(options, context),
+    getDocumentFromLibrary: methods.getDocumentFromLibrary(options, context),
+    getDocumentStreamFromLibrary: methods.getDocumentStreamFromLibrary(
+      options,
+      context
+    ),
+    getFolderContents: methods.getFolderContents(options, context),
+    getAllFolderContents: methods.getAllFolderContents(options, context),
+    iterateFolderContents: methods.iterateFolderContents(options, context),
+    getNextPage: methods.getNextPage(options, context),
+    getNextListContentsPage: methods.getNextListContentsPage(options, context),
+    getNextFolderContentsPage: methods.getNextFolderContentsPage(
+      options,
+      context
+    ),
     queryListItems: methods.queryListItems(options, context),
-    getListContents: methods.getListContents(options),
-    getAllListContents: methods.getAllListContents(options),
-    iterateListContents: methods.iterateListContents(options),
-    getListItem: methods.getListItem(options),
-    getListItemType: methods.getListItemType(options),
+    getListContents: methods.getListContents(options, context),
+    getAllListContents: methods.getAllListContents(options, context),
+    iterateListContents: methods.iterateListContents(options, context),
+    getListItem: methods.getListItem(options, context),
+    getListItemType: methods.getListItemType(options, context),
+    testConnection: methods.testConnection(options, context),
     updateListItem: methods.updateListItem(options, context),
   }
 }

@@ -20,24 +20,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Lowest supported version from "engines", plus current LTS lines.
-        node: [20, 22, 24]
+        # The exact lowest version in "engines", plus the latest release of each
+        # current LTS line. Drop a line when it reaches end of life.
+        node: ['22.12.0', 22, 24, 26]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6
+      # Installs pnpm (the version in package.json devEngines) and Node, and
+      # caches the pnpm store.
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@v3
         with:
-          run_install: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          registry-url: https://registry.npmjs.org
-          cache: 'pnpm'
-          cache-dependency-path: pnpm-lock.yaml
+          runtime: node@${{ matrix.node }}
+          cache: true
+          install: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

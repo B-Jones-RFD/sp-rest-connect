@@ -17,6 +17,8 @@ export type Success<T> = { success: true; data: T }
  *
  * - `HTTP`    — SharePoint answered with a non-2xx status other than 401/403. See `status` and `details`.
  * - `AUTH`    — 401 or 403: bad credentials, NTLM rejected, or an expired/missing request digest.
+ * - `PROTOCOL` — the server can't do NTLMv2: it offered no NTLM, sent a malformed challenge, offered only NTLMv1, or didn't ask for NTLM on a request that has a body (which is then never sent).
+ * - `INVALID_REQUEST` — the call was refused before anything was sent: a target on another origin or with user info, or a malformed per-call option.
  * - `TIMEOUT` — the socket was idle longer than `timeout`.
  * - `ABORTED` — the request was cancelled through `signal`.
  * - `NETWORK` — DNS, connection or TLS failure before a response arrived.
@@ -24,7 +26,15 @@ export type Success<T> = { success: true; data: T }
  * - `UNKNOWN` — anything else.
  */
 export type FailureCode =
-  'HTTP' | 'AUTH' | 'TIMEOUT' | 'ABORTED' | 'NETWORK' | 'PARSE' | 'UNKNOWN'
+  | 'HTTP'
+  | 'AUTH'
+  | 'PROTOCOL'
+  | 'INVALID_REQUEST'
+  | 'TIMEOUT'
+  | 'ABORTED'
+  | 'NETWORK'
+  | 'PARSE'
+  | 'UNKNOWN'
 
 /** The `error` object SharePoint returns in a failed response body, when present. */
 export type SharePointError = {
@@ -42,10 +52,13 @@ export type SharePointError = {
  * for `HTTP`/`AUTH` failures when SharePoint supplied them.
  */
 export type Failure = {
+  /** Always `false`; narrow on it. */
   success: false
+  /** `Error in <action>: …`, for logging. Never branch on it. */
   error: string
+  /** What went wrong. Branch on this. */
   code: FailureCode
-  /** HTTP status code, for `HTTP` and `AUTH` failures. */
+  /** HTTP status code, for `HTTP` and `AUTH` failures, and `PROTOCOL` failures that came with one. */
   status?: number
   /** Parsed SharePoint error body, when the response carried one. */
   details?: SharePointError
@@ -83,8 +96,24 @@ export type Page<T> = Success<T[]> & { nextLink?: string }
 export type PageResult<T> = Page<T> | Failure
 
 /**
- * A read action whose item type the caller chooses. The type parameter is an
- * unchecked assertion — SharePoint's JSON is not validated against `T`.
+ * Checks the items a read returns. Accepted by every read whose item type
+ * you choose, and by `addListItem` for the created item.
+ */
+export type ParseOptions<T> = {
+  /**
+   * Checks one item and returns it typed; throw to reject it, and the call
+   * fails with `PARSE` naming the item. Without it, items are returned as
+   * `T` unchecked. A schema library's `parse` fits as is.
+   * @example
+   * connection.getListContents({ listName: 'Tasks', parse: (item) => TaskSchema.parse(item) })
+   */
+  parse?: (item: unknown) => T
+}
+
+/**
+ * A read action whose item type the caller chooses. Pass `parse` to check
+ * each item ({@link ParseOptions}); without it, `T` is an unchecked
+ * assertion and SharePoint's JSON is not validated against it.
  *
  * @example
  * type Task = { Id: number; Title: string }
@@ -92,17 +121,17 @@ export type PageResult<T> = Page<T> | Failure
  * if (res.success) res.data[0].Title // string
  */
 export type PagedAction<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => Promise<PageResult<T>>
 
-/** A read action returning an array whose item type the caller chooses (unchecked). */
+/** A read action returning an array whose item type the caller chooses; `parse` checks each item. */
 export type ItemsAction<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => Promise<Result<T[]>>
 
-/** A single-item read action whose result type the caller chooses (unchecked). */
+/** A single-item read action whose result type the caller chooses; `parse` checks the item. */
 export type TypedAction<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => Promise<Result<T>>
 
 /**
@@ -111,7 +140,7 @@ export type TypedAction<TConfig> = <T = unknown>(
  * iteration ends). Never throws.
  */
 export type PagedIterator<TConfig> = <T = unknown>(
-  options: TConfig
+  options: TConfig & ParseOptions<T>
 ) => AsyncGenerator<PageResult<T>, void, undefined>
 
 /**
@@ -146,9 +175,13 @@ export type RetryOptions = {
  * supported: it does not accept NTLM authentication.
  */
 export type SiteConnectionOptions = {
-  /** Windows account name used for NTLM authentication, without the domain (e.g. `'jsmith'`). */
+  /**
+   * Windows account name used for NTLM authentication (e.g. `'jsmith'`).
+   * `DOMAIN\user` and `user@domain` are split into user and domain; an
+   * explicit `domain` wins over either.
+   */
   username: string
-  /** Password for `username`. Prefer reading this from the environment rather than hard-coding it. */
+  /** Password for `username`; must not be empty. Read it from the environment rather than hard-coding it. */
   password: string
   /** SharePoint host name, without protocol or path (e.g. `'sharepoint.contoso.local'`). */
   site: string
@@ -162,15 +195,16 @@ export type SiteConnectionOptions = {
   protocol?: 'https' | 'http'
   /**
    * NTLM (NetBIOS) domain of the account, e.g. `'CONTOSO'` — not a DNS name.
-   * Leave empty if the account is local to the server.
-   * @defaultValue `''`
+   * Leave it out for an account local to the server.
+   * @defaultValue the domain in `username`, else `''`
    */
   domain?: string
   /**
-   * Workstation name sent in the NTLM handshake. Rarely needs changing.
-   * @defaultValue `os.hostname()`
+   * Workstation name sent in the NTLM handshake. Empty sends none, so the
+   * client's host name is not disclosed.
+   * @defaultValue `''`
    */
-  hostname?: string
+  workstation?: string
   /**
    * Options for the per-request `http.Agent`/`https.Agent`, e.g. `ca` for an
    * internal certificate authority, `rejectUnauthorized`, `localAddress`, or
@@ -196,7 +230,8 @@ export interface RequestOptions {
    * Socket inactivity timeout in milliseconds: the request fails with code
    * `TIMEOUT` if no bytes arrive for this long. It is not a cap on total
    * duration; use `signal` with `AbortSignal.timeout()` for that.
-   * Omit for no timeout.
+   * Must be a positive integer.
+   * @defaultValue `30000`, per leg of the NTLM handshake
    */
   timeout?: number
   /**
@@ -233,6 +268,7 @@ export type ListItemPayload = Record<string, unknown>
 /** The item SharePoint returns after a create: your fields plus the new `Id`. */
 export type CreatedListItem<T = Record<string, unknown>> = T & { Id: number }
 
+/** Options for {@link SiteConnection.addAttachmentToListItem}. */
 export type AddAttachmentToListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -244,6 +280,7 @@ export type AddAttachmentToListItemOptions = AuthenticatedRequestOptions & {
   payload: Buffer
 }
 
+/** Options for {@link SiteConnection.addDocumentToLibrary}. */
 export type AddDocumentToLibraryOptions = AuthenticatedRequestOptions & {
   /**
    * Target folder path relative to `serverRelativeUrl`, starting with the
@@ -263,6 +300,7 @@ export type AddDocumentToLibraryOptions = AuthenticatedRequestOptions & {
   contentLength?: number
 }
 
+/** Options for {@link SiteConnection.addListItem}. */
 export type AddListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -274,11 +312,13 @@ export type AddListItemOptions = AuthenticatedRequestOptions & {
   payload: ListItemPayload
 }
 
+/** Options for {@link SiteConnection.checkFolderExistsInLibrary}. */
 export interface CheckFolderExistsInLibraryOptions extends RequestOptions {
   /** Folder path relative to `serverRelativeUrl` (e.g. `'Shared Documents/Reports'`). */
   folder: string
 }
 
+/** Options for {@link SiteConnection.createFolderInLibrary}. */
 export type CreateFolderInLibraryOptions = AuthenticatedRequestOptions & {
   /**
    * Folder path to create, relative to `serverRelativeUrl`
@@ -287,6 +327,7 @@ export type CreateFolderInLibraryOptions = AuthenticatedRequestOptions & {
   folder: string
 }
 
+/** Options for {@link SiteConnection.deleteDocumentFromLibrary}. */
 export type DeleteDocumentFromLibraryOptions = AuthenticatedRequestOptions & {
   /** Folder containing the file, relative to `serverRelativeUrl`. */
   folder: string
@@ -294,6 +335,7 @@ export type DeleteDocumentFromLibraryOptions = AuthenticatedRequestOptions & {
   fileName: string
 }
 
+/** Options for {@link SiteConnection.deleteListItem}. */
 export type DeleteListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -301,6 +343,7 @@ export type DeleteListItemOptions = AuthenticatedRequestOptions & {
   spId: number
 }
 
+/** Options for {@link SiteConnection.getDocumentFromLibrary}. */
 export interface GetDocumentFromLibraryOptions extends RequestOptions {
   /** Folder containing the file, relative to `serverRelativeUrl`. */
   folder: string
@@ -315,6 +358,7 @@ export interface GetDocumentFromLibraryOptions extends RequestOptions {
   binary?: boolean
 }
 
+/** Options for {@link SiteConnection.getDocumentStreamFromLibrary}. */
 export interface GetDocumentStreamFromLibraryOptions extends RequestOptions {
   /** Folder containing the file, relative to `serverRelativeUrl`. */
   folder: string
@@ -322,6 +366,7 @@ export interface GetDocumentStreamFromLibraryOptions extends RequestOptions {
   fileName: string
 }
 
+/** Options for {@link SiteConnection.getFolderContents}. */
 export interface GetFolderContentsOptions extends RequestOptions {
   /** Folder path relative to `serverRelativeUrl` (e.g. `'Shared Documents'`). */
   folder: string
@@ -329,6 +374,7 @@ export interface GetFolderContentsOptions extends RequestOptions {
   params?: URLSearchParams
 }
 
+/** Options for {@link SiteConnection.getListContents}. */
 export interface GetListContentsOptions extends RequestOptions {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -340,7 +386,7 @@ export interface GetListContentsOptions extends RequestOptions {
   params?: URLSearchParams
 }
 
-/** Options for following a {@link Page.nextLink}. */
+/** Options for following a page's `nextLink` (see {@link Page}). */
 export interface GetNextPageOptions extends RequestOptions {
   /** The `nextLink` from a previous page. Must point at the connection's own host. */
   nextLink: string
@@ -355,7 +401,9 @@ export interface PagingOptions {
   maxPages?: number
 }
 
+/** Options for {@link SiteConnection.getAllListContents} and {@link SiteConnection.iterateListContents}. */
 export type GetAllListContentsOptions = GetListContentsOptions & PagingOptions
+/** Options for {@link SiteConnection.getAllFolderContents} and {@link SiteConnection.iterateFolderContents}. */
 export type GetAllFolderContentsOptions = GetFolderContentsOptions &
   PagingOptions
 
@@ -388,11 +436,14 @@ export type BatchMethod = 'GET' | 'POST' | 'PATCH' | 'MERGE' | 'DELETE'
 
 /** One sub-request of a `$batch` call. */
 export interface BatchRequest {
+  /** HTTP method of the sub-request. */
   method: BatchMethod
   /**
-   * Site-relative REST path starting with `_api/`, e.g.
-   * `_api/web/lists/GetByTitle('Tasks')/items?$top=5`, or an absolute URL on
-   * the connection's own origin.
+   * Where the sub-request goes, resolved against the site URL by URL rules:
+   * `_api/web/lists/GetByTitle('Tasks')/items?$top=5` is under the site,
+   * `/_api/…` is the server root, and an absolute URL is used as is. It must
+   * be on the connection's origin without user info, or the whole batch is
+   * an `INVALID_REQUEST` failure.
    */
   path: string
   /**
@@ -407,21 +458,25 @@ export interface BatchRequest {
 
 /** Response to one {@link BatchRequest}, in request order. */
 export interface BatchResponse {
+  /** HTTP status of the sub-request. */
   status: number
   /** `true` for a 2xx status. */
   ok: boolean
   /** Lower-cased header names. */
   headers: Record<string, string>
+  /** The sub-request's body, as text. */
   body: string
   /** Parsed body when the part is JSON and parses; otherwise `undefined`. */
   json?: unknown
 }
 
+/** Options for {@link SiteConnection.batch}. */
 export type BatchOptions = AuthenticatedRequestOptions & {
   /** Sub-requests, executed in order. Consecutive writes share one changeset. */
   requests: BatchRequest[]
 }
 
+/** Options for {@link SiteConnection.getListItem}. */
 export interface GetListItemOptions extends RequestOptions {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -429,11 +484,13 @@ export interface GetListItemOptions extends RequestOptions {
   spId: number
 }
 
+/** Options for {@link SiteConnection.getListItemType}. */
 export interface GetListItemTypeOptions extends RequestOptions {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
 }
 
+/** Options for {@link SiteConnection.updateListItem}. */
 export type UpdateListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -476,15 +533,21 @@ export interface EntityTypeCache {
  * const update = updateListItem(options, ctx)
  */
 export interface ConnectionContext {
+  /** The managed request digest, fetched once and shared by write actions. */
   digests: DigestCache
+  /** Each list's entity type (`__metadata.type`), looked up once per list. */
   entityTypes: EntityTypeCache
 }
 
 /**
  * Creates an {@link Action} bound to a site. Call it once with your
  * {@link SiteConnectionOptions}, then call the returned action as many times
- * as needed. Write actions accept an optional {@link ConnectionContext} to
- * share the managed digest across actions.
+ * as needed. Every factory accepts an optional {@link ConnectionContext}:
+ * write actions use it to share the managed digest and entity-type cache,
+ * and reads accept it so shared state can be added without changing their
+ * signatures.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
  */
 export type ActionFactory<TParams, TResponse> = (
   options: SiteConnectionOptions,
@@ -522,7 +585,7 @@ export type SiteConnection = {
    * `POST /_api/web/lists/GetByTitle('{listName}')/items`
    *
    * @returns `data` is the created item as SharePoint returned it, typed as
-   *   `T & { Id: number }` (unchecked beyond `Id`).
+   *   `T & { Id: number }` (unchecked beyond `Id` unless you pass `parse`).
    * @example
    * const created = await connection.addListItem<Task>({
    *   listName: 'Tasks',
@@ -565,18 +628,6 @@ export type SiteConnection = {
    */
   deleteListItem: Action<DeleteListItemOptions, string>
   /**
-   * Performs the NTLM handshake against the site and returns the resulting
-   * `Authorization` header value (NTLM Type 3 message).
-   *
-   * This is a low-level diagnostic: NTLM authenticates the TCP connection,
-   * not the request, so the value cannot be reused for later requests. Use it
-   * to verify credentials, not to obtain a `requestDigest` — that comes from
-   * {@link SiteConnection.getFormDigestValue}.
-   *
-   * @returns `data` is the `NTLM <base64>` header value.
-   */
-  getAuthToken: Action<RequestOptions, string>
-  /**
    * Downloads a file.
    *
    * `GET /_api/web/GetFolderByServerRelativeUrl('{serverRelativeUrl}/{folder}')/Files('{fileName}')/$value`
@@ -618,7 +669,7 @@ export type SiteConnection = {
    *   `Failure` (no partial results).
    */
   getAllFolderContents: <T = unknown>(
-    options: GetAllFolderContentsOptions
+    options: GetAllFolderContentsOptions & ParseOptions<T>
   ) => Promise<Result<T[]>>
   /**
    * Streams folder contents one page at a time. Yields each
@@ -646,7 +697,7 @@ export type SiteConnection = {
    *
    * `GET /_api/web/lists/GetByTitle('{listName}')/items?{params}`
    *
-   * @returns `data` is the OData `value` array, typed as `T[]` (unchecked).
+   * @returns `data` is the OData `value` array, typed as `T[]`, checked by `parse` when you pass one.
    *   `nextLink` is set when SharePoint has more items than it returned;
    *   pass it to {@link SiteConnection.getNextPage}, or use
    *   {@link SiteConnection.getAllListContents}.
@@ -664,7 +715,7 @@ export type SiteConnection = {
    *   `Failure` (no partial results).
    */
   getAllListContents: <T = unknown>(
-    options: GetAllListContentsOptions
+    options: GetAllListContentsOptions & ParseOptions<T>
   ) => Promise<Result<T[]>>
   /**
    * Streams list items one page at a time. Yields each {@link PageResult};
@@ -687,7 +738,7 @@ export type SiteConnection = {
    * SQL Server and are not subject to it. Page with `<RowLimit>` in the view
    * and `pagingInfo` built from the last item's `Id`.
    *
-   * @returns `data` is the matching items, typed as `T[]` (unchecked).
+   * @returns `data` is the matching items, typed as `T[]`, checked by `parse` when you pass one.
    * @example
    * const open = await connection.queryListItems<Task>({
    *   listName: 'Tasks',
@@ -718,20 +769,38 @@ export type SiteConnection = {
    */
   batch: Action<BatchOptions, BatchResponse[]>
   /**
-   * Fetches the page a previous result's `nextLink` points at.
+   * Fetches the page a previous result's `nextLink` points at, from a list or
+   * a folder.
    *
    * `GET {nextLink}`
    *
-   * The link must be on the connection's own host; anything else is rejected
-   * with a `Failure` so credentials are never sent elsewhere.
+   * The link is resolved against the site URL and must be on the
+   * connection's own origin without user info; anything else is an
+   * `INVALID_REQUEST` failure, so credentials are never sent elsewhere.
    */
   getNextPage: PagedAction<GetNextPageOptions>
+  /**
+   * Fetches the next page of list items from a
+   * {@link SiteConnection.getListContents} result's `nextLink`. Same as
+   * `getNextPage`, with failures reported under this name.
+   *
+   * `GET {nextLink}`
+   */
+  getNextListContentsPage: PagedAction<GetNextPageOptions>
+  /**
+   * Fetches the next page of folder files from a
+   * {@link SiteConnection.getFolderContents} result's `nextLink`. Same as
+   * `getNextPage`, with failures reported under this name.
+   *
+   * `GET {nextLink}`
+   */
+  getNextFolderContentsPage: PagedAction<GetNextPageOptions>
   /**
    * Reads a single list item by `ID`.
    *
    * `GET /_api/web/lists/GetByTitle('{listName}')/items('{spId}')`
    *
-   * @returns `data` is the item object (`odata=nometadata`), typed as `T` (unchecked).
+   * @returns `data` is the item object (`odata=nometadata`), typed as `T`, checked by `parse` when you pass one.
    */
   getListItem: TypedAction<GetListItemOptions>
   /**
@@ -743,6 +812,21 @@ export type SiteConnection = {
    * @returns `data` is e.g. `'SP.Data.TasksListItem'`.
    */
   getListItemType: Action<GetListItemTypeOptions, string>
+  /**
+   * Proves the credentials work: one authenticated `GET` of the site URL,
+   * completing the NTLM handshake. Use it as a startup check.
+   *
+   * `GET {protocol}://{site}{serverRelativeUrl}/`
+   *
+   * @returns `data` is `undefined`. A wrong password is an `AUTH` failure; a
+   *   server that can't do NTLMv2 is a `PROTOCOL` failure. A server that
+   *   answers 2xx without asking for NTLM also succeeds, since nothing was
+   *   refused.
+   * @example
+   * const res = await connection.testConnection({ signal: AbortSignal.timeout(5000) })
+   * if (!res.success) throw new Error(res.error)
+   */
+  testConnection: Action<RequestOptions, void>
   /**
    * Partially updates a list item (OData MERGE with `If-Match: *`, so the
    * last write wins).
@@ -757,29 +841,47 @@ export type SiteConnection = {
 
 /** `addListItem`: the caller chooses the item shape; `Id` is always present. */
 export type AddListItemAction = <T = Record<string, unknown>>(
-  options: AddListItemOptions
+  options: AddListItemOptions & ParseOptions<T>
 ) => Promise<Result<CreatedListItem<T>>>
 
-/** Factory for {@link AddListItemAction}. */
+/**
+ * Factory for {@link AddListItemAction}.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type AddListItemActionFactory = (
   options: SiteConnectionOptions,
   context?: ConnectionContext
 ) => AddListItemAction
 
-/** Factory for an {@link ItemsAction} that needs the write context (digest). */
+/**
+ * Factory for an {@link ItemsAction} that needs the write context (digest).
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type ItemsActionFactory<TConfig> = (
   options: SiteConnectionOptions,
   context?: ConnectionContext
 ) => ItemsAction<TConfig>
 
-/** Factory for a {@link PagedAction}. */
+/**
+ * Factory for a {@link PagedAction}.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type PagedActionFactory<TConfig> = (
-  options: SiteConnectionOptions
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
 ) => PagedAction<TConfig>
 
-/** Factory for a {@link TypedAction}. */
+/**
+ * Factory for a {@link TypedAction}.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type TypedActionFactory<TConfig> = (
-  options: SiteConnectionOptions
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
 ) => TypedAction<TConfig>
 
 /** Signature of `createSiteConnection`. */

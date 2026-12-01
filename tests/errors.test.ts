@@ -4,8 +4,8 @@ import {
   parseSharePointError,
   parseRetryAfter,
   toFailure,
-} from '../src/errors'
-import { TimeoutError } from '../src/ntlm/request'
+} from '../src/errors.js'
+import { TransportFailure } from '../src/transport.js'
 
 describe('parseSharePointError', () => {
   it('reads the odata=verbose shape', () => {
@@ -88,7 +88,10 @@ describe('toFailure', () => {
   })
 
   it('classifies timeouts, aborts and network errors', () => {
-    expect(toFailure('a', new TimeoutError('slow')).code).toBe('TIMEOUT')
+    expect(
+      toFailure('a', Object.assign(new Error('slow'), { name: 'TimeoutError' }))
+        .code
+    ).toBe('TIMEOUT')
     const abort = Object.assign(new Error('aborted'), { name: 'AbortError' })
     expect(toFailure('a', abort).code).toBe('ABORTED')
     expect(toFailure('a', withCode('ABORT_ERR')).code).toBe('ABORTED')
@@ -137,5 +140,95 @@ describe('parseRetryAfter', () => {
     expect(toFailure('a', new SpRestError(500, 'x'))).not.toHaveProperty(
       'retryAfterMs'
     )
+  })
+})
+
+describe('toFailure with a transport failure', () => {
+  const transport = (
+    failure: ConstructorParameters<typeof TransportFailure>[0]
+  ) => new TransportFailure(failure)
+
+  it("keeps the code and replaces ntlm-handshake's action prefix", () => {
+    for (const code of [
+      'PROTOCOL',
+      'INVALID_REQUEST',
+      'TIMEOUT',
+      'ABORTED',
+      'NETWORK',
+      'PARSE',
+      'UNKNOWN',
+    ] as const) {
+      expect(
+        toFailure(
+          'getListItem',
+          transport({
+            success: false,
+            code,
+            error: 'Error in request: went wrong',
+          })
+        )
+      ).toStrictEqual({
+        success: false,
+        code,
+        error: 'Error in getListItem: went wrong',
+      })
+    }
+  })
+
+  it("parses SharePoint's error body for HTTP and AUTH and keeps Retry-After", () => {
+    const body = JSON.stringify({
+      'odata.error': { code: '-1, X', message: { value: 'Busy' } },
+    })
+    expect(
+      toFailure(
+        'getListItem',
+        transport({
+          success: false,
+          code: 'HTTP',
+          status: 503,
+          details: body,
+          retryAfterMs: 2000,
+          error: 'Error in request: HTTP 503',
+        })
+      )
+    ).toStrictEqual({
+      success: false,
+      code: 'HTTP',
+      status: 503,
+      details: { code: '-1, X', message: 'Busy' },
+      retryAfterMs: 2000,
+      error: 'Error in getListItem: HTTP 503: Busy',
+    })
+    expect(
+      toFailure(
+        'getListItem',
+        transport({
+          success: false,
+          code: 'AUTH',
+          status: 401,
+          details: '',
+          error: 'Error in request: HTTP 401',
+        })
+      ).code
+    ).toBe('AUTH')
+  })
+
+  it('keeps the status of a PROTOCOL failure that came with one', () => {
+    expect(
+      toFailure(
+        'addListItem',
+        transport({
+          success: false,
+          code: 'PROTOCOL',
+          status: 200,
+          error: 'Error in request: not asked',
+        })
+      )
+    ).toStrictEqual({
+      success: false,
+      code: 'PROTOCOL',
+      status: 200,
+      error: 'Error in addListItem: not asked',
+    })
   })
 })

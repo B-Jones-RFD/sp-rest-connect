@@ -3,18 +3,25 @@ import type {
   AddDocumentToLibraryOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
-import os from 'os'
+} from '../types.js'
 import { Readable } from 'node:stream'
-import { post } from '../ntlm'
+import { createTransport } from '../transport.js'
+import {
+  checkCallOptions,
+  optionalDigest,
+  optionalLength,
+  refuse,
+  text,
+} from './callOptions.js'
 import {
   encodePath,
   odataLiteral,
   odataPath,
   safeParseServerUrl,
-} from '../utils'
-import { toFailure } from '../errors'
-import { createConnectionContext, withDigest } from '../context'
+  inAction,
+} from '../utils.js'
+import { toFailure } from '../errors.js'
+import { createConnectionContext, withDigest } from '../context.js'
 
 /**
  * Uploads a file (Buffer or Readable) to a document library folder,
@@ -23,66 +30,61 @@ import { createConnectionContext, withDigest } from '../context'
  * Factory form of {@link SiteConnection.addDocumentToLibrary}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
  */
 export const addDocumentToLibrary: ActionFactory<
   AddDocumentToLibraryOptions,
   string
 > = (options, context = createConnectionContext(options)) => {
-  const {
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    hostname = os.hostname(),
-  } = options
-  return async ({
-    requestDigest,
-    folder,
-    fileName,
-    payload,
-    contentLength,
-    ...optional
-  }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files/add(url='${odataLiteral(fileName)}',overwrite=true)`
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https' } = options
+  return async (input) => {
+    try {
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const folder = text(given, 'folder')
+      const fileName = text(given, 'fileName')
+      const payload = given.payload
+      if (!Buffer.isBuffer(payload) && !(payload instanceof Readable))
+        refuse('payload', 'a Buffer or a Readable', payload)
+      const contentLength = optionalLength(given, 'contentLength')
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files/add(url='${odataLiteral(fileName)}',overwrite=true)`
 
-    const isStream = payload instanceof Readable
-    const length = isStream ? contentLength : payload.length
+      const isStream = payload instanceof Readable
+      const length = isStream ? contentLength : payload.length
 
-    return withDigest(
-      'addDocumentToLibrary',
-      context,
-      requestDigest,
-      optional,
-      async (digest) => {
-        try {
-          const res = await post({
-            url,
-            username,
-            password,
-            workstation: hostname,
-            domain,
-            agentOptions,
-            headers: {
-              Accept: 'application/json;odata=verbose',
-              'Content-Type': 'application/json;odata=verbose',
-              ...(length === undefined ? {} : { 'Content-Length': length }),
-              'X-RequestDigest': digest,
-            },
-            body: payload,
-            ...optional,
-          })
-          return safeParseServerUrl(res)
-        } catch (error) {
-          return toFailure('addDocumentToLibrary', error)
-        }
-      },
-      // A stream can only be sent once, so a stale-digest retry is impossible.
-      !isStream
-    )
+      return await withDigest(
+        'addDocumentToLibrary',
+        context,
+        requestDigest,
+        optional,
+        async (digest) => {
+          try {
+            const res = await transport.post({
+              url,
+              headers: {
+                Accept: 'application/json;odata=verbose',
+                'Content-Type': 'application/json;odata=verbose',
+                ...(length === undefined ? {} : { 'Content-Length': length }),
+                'X-RequestDigest': digest,
+              },
+              body: payload,
+              ...optional,
+            })
+            return inAction('addDocumentToLibrary', safeParseServerUrl(res))
+          } catch (error) {
+            return toFailure('addDocumentToLibrary', error)
+          }
+        },
+        // A stream can only be sent once, so a stale-digest retry is impossible.
+        !isStream
+      )
+    } catch (error) {
+      return toFailure('addDocumentToLibrary', error)
+    }
   }
 }

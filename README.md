@@ -6,8 +6,8 @@
 
 # SharePoint REST Connect
 
-A small, dependency-free Node.js client for **on-premises SharePoint** REST
-services, with built-in NTLMv2 authentication. Read and write list items,
+A small Node.js client for **on-premises SharePoint** REST services, with
+NTLMv2 authentication. Read and write list items,
 upload and download documents, manage folders. Every call returns a typed
 `Result` instead of throwing.
 
@@ -15,20 +15,31 @@ I got tired of rewriting these for work projects.
 
 ## Requirements
 
-- **Node.js 20 or later.**
+- **Node.js 22.12 or later.** The package is ESM only; from 22.12, CommonJS
+  projects can `require()` it too.
+- **TypeScript (optional):** any release from the last two years.
 - **On-premises SharePoint** — 2013, 2016, 2019 or Subscription Edition — with
   NTLM authentication enabled. SharePoint Online is **not** supported; it does
   not accept NTLM.
-- Nothing else. There are no runtime dependencies: NTLM is implemented on top
-  of `node:http`/`node:https` and `node:crypto`.
+- One runtime dependency,
+  [`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake),
+  from the same author: it runs the NTLMv2 handshake and sends each request.
 
 ### Authentication
 
-Only **NTLMv2** is supported. SharePoint 2013 and later negotiate it by
-default. If a server does not send the target information NTLMv2 requires,
-requests fail with `NTLM server did not send target info` rather than silently
-downgrading to NTLMv1, which is insecure and unavailable in Node's OpenSSL 3
-build.
+Only **NTLMv2** is supported, through
+[`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake).
+SharePoint 2013 and later negotiate it by default. A server that can't do
+NTLMv2 (it offers no NTLM, or only NTLMv1) fails with code `PROTOCOL` rather
+than being downgraded to NTLMv1, which is insecure. Also not supported:
+Kerberos and SPNEGO `Negotiate`, servers that require a message integrity
+code (MIC), Extended Protection (channel binding) set to Required, and proxy
+authentication.
+
+Each call runs its own handshake. The first leg is sent without a body; the
+body goes only with the authenticated leg. If SharePoint answers the first
+leg without asking for NTLM, a request without a body takes that answer, and
+a request with a body fails with `PROTOCOL` without its body being sent.
 
 ## Installation
 
@@ -80,21 +91,23 @@ More examples, including document upload, are in [`examples/basic.ts`](examples/
 `createSiteConnection(options)` binds every action to one site and returns a
 `SiteConnection`. Creating a connection performs no network I/O; credentials
 are captured in closures and used on each call. It does check the shape of the
-options and throws a `TypeError` for obvious mistakes (a protocol inside
-`site`, a `serverRelativeUrl` without a leading slash), so misconfiguration
-fails at startup rather than as an opaque 404 later.
+options and throws a `TypeError` naming the option and the value it got (a
+protocol inside `site`, a `serverRelativeUrl` without a leading slash, a
+`retry` that isn't an object), so misconfiguration fails at startup rather
+than as an opaque 404 later. Standalone factories and
+`createConnectionContext` check their options the same way.
 
-| Option              | Type                 | Required | Default         | Description                                                                                                   |
-| ------------------- | -------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------- |
-| `username`          | `string`             | Y        |                 | Windows account name, without the domain.                                                                     |
-| `password`          | `string`             | Y        |                 | Account password. Read it from the environment rather than hard-coding it.                                    |
-| `site`              | `string`             | Y        |                 | Host name only, e.g. `'sharepoint.contoso.local'`.                                                            |
-| `serverRelativeUrl` | `string`             | Y        |                 | Site (web) path, e.g. `'/sites/finance'`. All `folder` arguments are resolved relative to this.               |
-| `protocol`          | `'https' \| 'http'`  | N        | `'https'`       |                                                                                                               |
-| `domain`            | `string`             | N        | `''`            | NTLM (NetBIOS) domain, e.g. `'CONTOSO'`. Leave empty for a server-local account.                              |
-| `hostname`          | `string`             | N        | `os.hostname()` | Workstation name sent in the NTLM handshake. Rarely needs changing.                                           |
-| `agentOptions`      | `https.AgentOptions` | N        |                 | TLS / socket options for the HTTP agent. See [TLS and internal certificates](#tls-and-internal-certificates). |
-| `retry`             | `RetryOptions`       | N        |                 | Retry transient failures on read actions. See [Retrying transient failures](#retrying-transient-failures).    |
+| Option              | Type                 | Required | Default                    | Description                                                                                                      |
+| ------------------- | -------------------- | -------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `username`          | `string`             | Y        |                            | Windows account name. `DOMAIN\user` and `user@domain` are split into user and domain.                            |
+| `password`          | `string`             | Y        |                            | Account password; not empty. Read it from the environment rather than hard-coding it.                            |
+| `site`              | `string`             | Y        |                            | Host name only, e.g. `'sharepoint.contoso.local'`.                                                               |
+| `serverRelativeUrl` | `string`             | Y        |                            | Site (web) path, e.g. `'/sites/finance'`. All `folder` arguments are resolved relative to this.                  |
+| `protocol`          | `'https' \| 'http'`  | N        | `'https'`                  |                                                                                                                  |
+| `domain`            | `string`             | N        | from `username`, else `''` | NTLM (NetBIOS) domain, e.g. `'CONTOSO'`. Wins over a domain in `username`. Leave out for a server-local account. |
+| `workstation`       | `string`             | N        | `''`                       | Workstation name sent in the NTLM handshake. Empty sends none, so your host name is not disclosed.               |
+| `agentOptions`      | `https.AgentOptions` | N        |                            | TLS / socket options for the HTTP agent. See [TLS and internal certificates](#tls-and-internal-certificates).    |
+| `retry`             | `RetryOptions`       | N        |                            | Retry transient failures on read actions. See [Retrying transient failures](#retrying-transient-failures).       |
 
 ### Standalone actions
 
@@ -108,6 +121,10 @@ const fetchList = getListContents(siteConnectionOptions)
 const items = await fetchList({ listName: 'Invoices' })
 ```
 
+Every factory takes an optional `ConnectionContext` as its second argument
+(see [the request digest](#write-operations-the-request-digest)), and throws
+a `TypeError` for malformed options, as `createSiteConnection` does.
+
 ### Results
 
 Every action resolves to a `Result<T>` and never throws:
@@ -120,7 +137,7 @@ type Failure = {
   success: false
   error: string // "Error in getListContents: HTTP 404: List 'Tasks' does not exist"
   code: FailureCode
-  status?: number // HTTP status, for HTTP / AUTH failures
+  status?: number // HTTP status, for HTTP / AUTH failures (and PROTOCOL, when there was one)
   details?: { code?: string; message?: string } // SharePoint's own error, when it sent one
   retryAfterMs?: number // from a Retry-After header, when present
 }
@@ -129,15 +146,17 @@ type Failure = {
 Check `success` to narrow, then branch on `code` rather than on the message
 text:
 
-| `code`    | Meaning                                                                                 |
-| --------- | --------------------------------------------------------------------------------------- |
-| `HTTP`    | SharePoint answered with a non-2xx status (other than 401/403). See `status`/`details`. |
-| `AUTH`    | 401 or 403 — bad credentials, NTLM rejected, or a missing/expired request digest.       |
-| `TIMEOUT` | No bytes arrived for `timeout` ms.                                                      |
-| `ABORTED` | Cancelled through `signal`.                                                             |
-| `NETWORK` | DNS, connection or TLS failure before any response.                                     |
-| `PARSE`   | A 2xx response whose body was not in the expected shape.                                |
-| `UNKNOWN` | Anything else.                                                                          |
+| `code`            | Meaning                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `HTTP`            | SharePoint answered with a non-2xx status (other than 401/403). See `status`/`details`.                            |
+| `AUTH`            | 401 or 403 — bad credentials, NTLM rejected, or a missing/expired request digest.                                  |
+| `PROTOCOL`        | The server can't do NTLMv2, or answered a request that has a body without asking for NTLM (the body was not sent). |
+| `INVALID_REQUEST` | Refused before anything was sent: a target on another origin or with user info, or a malformed per-call option.    |
+| `TIMEOUT`         | No bytes arrived for `timeout` ms (30 s by default).                                                               |
+| `ABORTED`         | Cancelled through `signal`.                                                                                        |
+| `NETWORK`         | DNS, connection or TLS failure before any response.                                                                |
+| `PARSE`           | A 2xx response whose body was not in the expected shape.                                                           |
+| `UNKNOWN`         | Anything else.                                                                                                     |
 
 ```ts
 const res = await connection.addListItem({ listName, payload })
@@ -178,8 +197,8 @@ const add = addListItem(options, ctx)
 const remove = deleteListItem(options, ctx) // shares add's digest
 ```
 
-`getAuthToken()` is **not** this value — it returns the NTLM handshake header,
-which is connection-bound and only useful as a credentials check.
+To check credentials at startup, use `testConnection({})`: one authenticated
+`GET` of the site URL.
 
 ### Creating and updating items
 
@@ -247,9 +266,10 @@ library name: `'Shared Documents'`, `'Shared Documents/Reports/2026'`.
 
 ### Typing results
 
-`getListContents`, `getFolderContents` and `getListItem` take a type parameter
-for the item shape. It is an assertion, not validation — SharePoint's JSON is
-not checked against it — but it saves a cast at every call site:
+The reads that return items (`getListContents`, `getFolderContents`,
+`getListItem`, `queryListItems`, the next-page actions, and the `getAll*` and
+`iterate*` helpers) take a type parameter for the item shape. On its own it
+is an assertion, not validation: SharePoint's JSON is not checked against it.
 
 ```ts
 type Task = { Id: number; Title: string; Status: 'Open' | 'Done' }
@@ -260,6 +280,19 @@ const res = await connection.getListContents<Task>({
 })
 if (res.success) res.data.filter((t) => t.Status === 'Open')
 ```
+
+To check the items, pass `parse`: it gets each item and returns it typed, or
+throws to reject it. A rejected item fails the call with `PARSE`, naming the
+item. `T` is inferred from `parse`, and a schema library's `parse` fits as is:
+
+```ts
+const res = await connection.getListContents({
+  listName: 'Tasks',
+  parse: (item) => TaskSchema.parse(item), // e.g. a zod schema
+})
+```
+
+`addListItem` takes `parse` too, for the created item; `Id` is kept.
 
 ### Paging
 
@@ -281,19 +314,24 @@ for await (const page of connection.iterateListContents<Task>({
   process(page.data)
 }
 
-// 3. Manually: a single page exposes `nextLink`, which `getNextPage` follows.
+// 3. Manually: a single page exposes `nextLink`, which `getNextListContentsPage` follows.
 const first = await connection.getListContents<Task>({ listName: 'Tasks' })
 if (first.success && first.nextLink) {
-  const second = await connection.getNextPage<Task>({
+  const second = await connection.getNextListContentsPage<Task>({
     nextLink: first.nextLink,
   })
 }
 ```
 
 `getAllFolderContents` / `iterateFolderContents` do the same for document
-library folders. Both `getAll*` and `iterate*` accept `maxPages` to cap the
-walk. `getNextPage` only follows links on the connection's own host, so your
-credentials are never sent elsewhere.
+library folders, and `getNextFolderContentsPage` follows a folder's
+`nextLink`. `getNextPage` follows either; the per-list actions only differ in
+the name their failures carry. Both `getAll*` and `iterate*` accept
+`maxPages` to cap the walk.
+
+A `nextLink` is resolved against the site URL. One on another origin, or
+carrying user info, is refused with `INVALID_REQUEST` before anything is
+sent, so your credentials are never sent elsewhere.
 
 ### Retrying transient failures
 
@@ -368,8 +406,10 @@ if (res.success) {
 }
 ```
 
-`path` is relative to the site (`_api/...`) or an absolute URL on the same
-origin. Defaults per sub-request: `Accept: application/json;odata=nometadata`,
+`path` is resolved against the site URL: `_api/...` is under the site,
+`/_api/...` is the server root, and an absolute URL is used as is. A path on
+another origin, or carrying user info, refuses the whole batch with
+`INVALID_REQUEST` before anything is sent. Defaults per sub-request: `Accept: application/json;odata=nometadata`,
 `Content-Type: application/json;odata=verbose` when there is a body, and
 `If-Match: *` on `MERGE`/`PATCH`/`DELETE`; override any of them with `headers`.
 Bodies that create or merge list items still need `__metadata.type` — the
@@ -381,13 +421,19 @@ Every action accepts:
 
 - `timeout` — socket **inactivity** timeout in milliseconds. The request fails
   with code `TIMEOUT` when no bytes arrive for this long. It is not a cap on
-  total duration; a slow but steady download never times out. Omit for none.
+  total duration; a slow but steady download never times out. Must be a
+  positive integer; defaults to 30 000 ms for each leg of the handshake.
 - `signal` — an `AbortSignal`. Aborting yields a `Failure` with code
   `ABORTED`. For a hard deadline on the whole call, use
   `signal: AbortSignal.timeout(30_000)`.
 
 `getDocumentFromLibrary` additionally accepts `binary` (default `true`), which
 returns the file as a `Buffer`; there is no reason to turn it off.
+
+Options are checked before anything is sent. A missing or malformed value (an
+empty `listName`, an `spId` that isn't a positive integer, a `timeout` of `0`)
+is an `INVALID_REQUEST` failure naming the option. `null` options count as
+none, and options an action doesn't take are ignored.
 
 ### TLS and internal certificates
 
@@ -424,7 +470,8 @@ All option types are exported (`AddListItemOptions`, `GetListContentsOptions`,
 …) and every member below is documented inline, so hovering in your editor
 shows the same details. Every write action also accepts the common
 `requestDigest` option (managed automatically when omitted); `listName` is the
-list's display title.
+list's display title. The reads marked `<T>`, and `addListItem`, also accept
+`parse` (see [Typing results](#typing-results)).
 
 ### Lists
 
@@ -433,7 +480,8 @@ list's display title.
 | `getListContents<T>({ listName, params? })`                      | —                   | `T[]` — one page; `nextLink` set when more remain. ≤ 100 items without `$top`. |
 | `getAllListContents<T>({ listName, params?, maxPages? })`        | —                   | `T[]` — every page concatenated.                                               |
 | `iterateListContents<T>({ listName, params?, maxPages? })`       | —                   | async iterator of `PageResult<T>`.                                             |
-| `getNextPage<T>({ nextLink })`                                   | —                   | `T[]` — the linked page; same-origin links only.                               |
+| `getNextListContentsPage<T>({ nextLink })`                       | —                   | `T[]` — the linked page of a list; same-origin links only.                     |
+| `getNextPage<T>({ nextLink })`                                   | —                   | `T[]` — the linked page of a list or folder; same-origin links only.           |
 | `queryListItems<T>({ listName, viewXml, pagingInfo?, params? })` | —                   | `T[]` — CAML query results via `GetItems`.                                     |
 | `getListItem<T>({ listName, spId })`                             | —                   | `T` — the item object.                                                         |
 | `getListItemType({ listName })`                                  | —                   | `string` — e.g. `'SP.Data.InvoicesListItem'`.                                  |
@@ -449,6 +497,7 @@ list's display title.
 | `getFolderContents<T>({ folder, params? })`                           | —                               | `T[]` — one page of `SP.File` objects (`Name`, `Length`, …); `nextLink` when more remain. |
 | `getAllFolderContents<T>({ folder, params?, maxPages? })`             | —                               | `T[]` — every page concatenated.                                                          |
 | `iterateFolderContents<T>({ folder, params?, maxPages? })`            | —                               | async iterator of `PageResult<T>`.                                                        |
+| `getNextFolderContentsPage<T>({ nextLink })`                          | —                               | `T[]` — the linked page of a folder; same-origin links only.                              |
 | `getDocumentFromLibrary({ folder, fileName })`                        | —                               | `Buffer` — file contents.                                                                 |
 | `getDocumentStreamFromLibrary({ folder, fileName })`                  | —                               | `Readable` — file contents, unbuffered.                                                   |
 | `checkFolderExistsInLibrary({ folder })`                              | —                               | `boolean` — a missing folder is a successful `false`.                                     |
@@ -464,10 +513,10 @@ list's display title.
 
 ### Authentication
 
-| Action                   | `data`                                                                       |
-| ------------------------ | ---------------------------------------------------------------------------- |
-| `getFormDigestValue({})` | `string` — a request digest, if you want to manage `requestDigest` yourself. |
-| `getAuthToken({})`       | `string` — NTLM Type 3 `Authorization` header. Diagnostic only; see above.   |
+| Action                   | `data`                                                                                              |
+| ------------------------ | --------------------------------------------------------------------------------------------------- |
+| `getFormDigestValue({})` | `string` — a request digest, if you want to manage `requestDigest` yourself.                        |
+| `testConnection({})`     | `undefined` — the credentials work. `AUTH` if they don't, `PROTOCOL` if the server can't do NTLMv2. |
 
 ### Errors
 
@@ -475,8 +524,45 @@ list's display title.
 what the internal transport throws on a non-2xx response before an action
 turns it into a `Failure`; the latter extracts `{ code, message }` from either
 OData error-body shape. The NTLM transport itself is not part of the public
-API. If you need a SharePoint endpoint this package does not wrap, please open
-an issue.
+API; it is [`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake).
+If you need a SharePoint endpoint this package does not wrap, please open an
+issue.
+
+## Migrating to 6.0
+
+- **ESM only, Node 22.12 or later.** Upgrade Node first. CommonJS projects can
+  still `require()` the package on 22.12 and later.
+- **`hostname` is now `workstation`, and defaults to `''`.** Rename the
+  option. Leave it out to send no workstation name (your host name was sent
+  before); set `workstation: os.hostname()` to keep the old behaviour.
+- **`getAuthToken` is gone.** Use `testConnection({})` to check credentials.
+- **`username` may carry the domain.** `CORP\jsmith` and `jsmith@corp.local`
+  are split into user and domain; an explicit `domain` still wins.
+- **`password` must not be empty.** An empty one throws a `TypeError` when the
+  connection is created.
+- **Requests time out after 30 s of silence by default.** Pass a larger
+  `timeout` per call if you need one. A `timeout` of `0` or less is now an
+  `INVALID_REQUEST` failure rather than "no timeout".
+- **Two new `FailureCode` values:** `PROTOCOL` (the server can't do NTLMv2)
+  and `INVALID_REQUEST` (the call was refused before anything was sent). An
+  exhaustive `switch` on `code` needs both cases. Problems that were `UNKNOWN`
+  before, such as an NTLMv1-only server, are now `PROTOCOL`.
+- **A write that SharePoint doesn't challenge now fails.** Before, its body was
+  never sent and the unauthenticated answer was returned as if the write had
+  succeeded; now it is a `PROTOCOL` failure.
+- **Malformed options are refused before anything is sent.** A value that
+  used to be passed through, such as an `spId` of `0` or an empty
+  `listName`, is now an `INVALID_REQUEST` failure naming the option, and a
+  non-object `payload` is `INVALID_REQUEST` rather than `UNKNOWN`. Handle
+  `INVALID_REQUEST` where you handled `UNKNOWN`.
+- **Refused targets are `INVALID_REQUEST`.** A `nextLink` or batch `path` on
+  another origin was `UNKNOWN`; one carrying user info was sent. Both are
+  now refused with `INVALID_REQUEST`.
+- **A batch `path` that starts with `/` means the server root.** Drop the
+  leading slash (`_api/web/…`) to stay under the site.
+- **Standalone factories and `createConnectionContext` throw a `TypeError`
+  for malformed options**, as `createSiteConnection` always has. Before, they
+  returned an action that failed when called.
 
 ## Migrating to 5.0
 
@@ -495,17 +581,18 @@ Everything added in 4.x — structured `Failure` codes, `signal`, `agentOptions`
 
 ## Contributing
 
-This is a personal project maintained for my own use. It is published so it
-can be installed, but I am not accepting issues or pull requests at this time.
-Security reports are the exception; see [SECURITY.md](./SECURITY.md).
+This is a personal project, published so it can be installed; it isn't
+accepting contributions. Bug reports are welcome as
+[GitHub issues](https://github.com/B-Jones-RFD/sp-rest-connect/issues).
+Report security problems privately; see [SECURITY.md](./SECURITY.md).
 
-If you want to build it locally:
+To build it locally:
 
 ```sh
 pnpm install
-pnpm dev        # vitest in watch mode
-pnpm ci         # lint, test, build, package checks
-pnpm docs       # generate the API reference into docs/
+pnpm dev            # vitest in watch mode
+pnpm run ci         # lint, test, build, package checks, TypeScript floor
+pnpm run docs       # generate the API reference into docs/
 ```
 
 ## Versioning
