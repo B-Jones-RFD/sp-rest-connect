@@ -10,6 +10,7 @@ import {
 } from '@b-jones-rfd/ntlm-handshake'
 import type { SiteConnectionOptions } from './types.js'
 import { encodePath } from './utils.js'
+import { validateSiteConnectionOptions } from './options.js'
 
 /** One request through the transport. Internal. */
 export type TransportCall = {
@@ -88,10 +89,14 @@ function responseType(call: TransportCall): 'text' | 'buffer' | 'stream' {
 }
 
 /**
- * Creates the transport for a site. Performs no I/O; ntlm-handshake checks
- * the options and throws a `TypeError` when they are malformed.
+ * Creates the transport for a site. Performs no I/O.
+ *
+ * @throws {TypeError} When `options` are malformed.
  */
 export function createTransport(options: SiteConnectionOptions): Transport {
+  // Every action factory creates its transport first, so this is where each
+  // factory checks its options and throws a TypeError that names the option.
+  validateSiteConnectionOptions(options)
   const resolved = ntlmOptions(options)
   const send: RequestAction = ntlmRequest(resolved)
   const testConnection = ntlmTestConnection(resolved)

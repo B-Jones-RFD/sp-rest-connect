@@ -102,10 +102,16 @@ export async function useEveryExport(
   const factory: SiteConnectionFactory = createSiteConnection
   const connection: SiteConnection = factory({ ...options, retry })
 
-  const list: PageResult<Item> = await getListContents(options)<Item>({
+  const list: PageResult<Item> = await getListContents(
+    options,
+    context
+  )<Item>({
     listName: 'Tasks',
   })
-  const all: Result<Item[]> = await getAllListContents(options)<Item>({
+  const all: Result<Item[]> = await getAllListContents(
+    options,
+    context
+  )<Item>({
     listName: 'Tasks',
   })
   const folder: PageResult<unknown> = await getFolderContents(options)({

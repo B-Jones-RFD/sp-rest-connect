@@ -7,6 +7,7 @@ import {
   createConnectionContext,
   addListItem,
   deleteListItem,
+  getAllListContents,
 } from '../src/index.js'
 import type {
   PageResult,
@@ -2034,5 +2035,106 @@ describe('PARSE failures', () => {
       expect(result.error, name).toMatch(new RegExp(`^Error in ${name}: `))
       expect(result.error, name).not.toContain('secret-looking')
     }
+  })
+})
+
+describe('connection option validation', () => {
+  const base: SiteConnectionOptions = {
+    ...CREDS,
+    site: 'sp.test',
+    serverRelativeUrl: SITE_PATH,
+  }
+
+  it('names the option and the value it got', () => {
+    const cases: [
+      Partial<Record<keyof SiteConnectionOptions, unknown>>,
+      RegExp,
+    ][] = [
+      [
+        { username: '' },
+        /^SiteConnectionOptions\.username must be a non-empty string \(got ''\)$/,
+      ],
+      [
+        { site: 42 },
+        /^SiteConnectionOptions\.site must be a non-empty string \(got 42\)$/,
+      ],
+      [
+        { serverRelativeUrl: null },
+        /^SiteConnectionOptions\.serverRelativeUrl must be a string \(got null\)$/,
+      ],
+      [
+        { protocol: 'ftp' },
+        /^SiteConnectionOptions\.protocol must be 'http' or 'https' \(got 'ftp'\)$/,
+      ],
+      [
+        { domain: 7 },
+        /^SiteConnectionOptions\.domain must be a string \(got 7\)$/,
+      ],
+      [
+        { workstation: false },
+        /^SiteConnectionOptions\.workstation must be a string \(got false\)$/,
+      ],
+      [
+        { agentOptions: 'ca' },
+        /^SiteConnectionOptions\.agentOptions must be an object \(got 'ca'\)$/,
+      ],
+      [
+        { retry: [] },
+        /^SiteConnectionOptions\.retry must be an object \(got an array\)$/,
+      ],
+      [
+        { retry: { retries: -1 } },
+        /^SiteConnectionOptions\.retry\.retries must be a non-negative integer \(got -1\)$/,
+      ],
+      [
+        { retry: { maxDelayMs: 'x' } },
+        /^SiteConnectionOptions\.retry\.maxDelayMs must be a non-negative number of milliseconds \(got 'x'\)$/,
+      ],
+      [
+        { retry: { retryOn: true } },
+        /^SiteConnectionOptions\.retry\.retryOn must be a function \(got true\)$/,
+      ],
+    ]
+    for (const [override, message] of cases)
+      expect(() =>
+        createSiteConnection({ ...base, ...override } as SiteConnectionOptions)
+      ).toThrow(message)
+  })
+
+  it('never repeats the password', () => {
+    expect(() =>
+      createSiteConnection({ ...base, password: 12345 as never })
+    ).toThrow(/^SiteConnectionOptions\.password must be a non-empty string$/)
+  })
+
+  it('throws from standalone factories and createConnectionContext', () => {
+    expect(() => addListItem(null as never)).toThrow(
+      /^SiteConnectionOptions must be an object \(got null\)$/
+    )
+    expect(() => deleteListItem({ ...base, site: '' })).toThrow(TypeError)
+    expect(() => createConnectionContext({ ...base, username: '' })).toThrow(
+      TypeError
+    )
+    expect(() => getAllListContents({ ...base, retry: 5 as never })).toThrow(
+      TypeError
+    )
+  })
+})
+
+describe('ConnectionContext on every factory', () => {
+  it('lets read factories share a context with write factories', async () => {
+    const { server } = await connect(json({ value: [{ Id: 1 }] }))
+    const options: SiteConnectionOptions = {
+      ...CREDS,
+      protocol: 'http',
+      site: server.url.replace(/^http:\/\//, ''),
+      serverRelativeUrl: SITE_PATH,
+    }
+    const context = createConnectionContext(options)
+    const all = await getAllListContents(
+      options,
+      context
+    )({ listName: 'Tasks' })
+    expect(all).toStrictEqual(success([{ Id: 1 }]))
   })
 })

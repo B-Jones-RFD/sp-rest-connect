@@ -1,4 +1,5 @@
 import type {
+  ConnectionContext,
   GetAllFolderContentsOptions,
   GetAllListContentsOptions,
   PagedIterator,
@@ -46,13 +47,19 @@ async function collect<T>(
  *
  * Factory form of {@link SiteConnection.iterateListContents}: call with your
  * {@link SiteConnectionOptions} to get a reusable iterator.
+ *
+ * @throws {TypeError} When `options` are malformed.
  */
 export const iterateListContents = (
-  options: SiteConnectionOptions
-): PagedIterator<GetAllListContentsOptions> =>
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
+): PagedIterator<GetAllListContentsOptions> => {
+  // Built once, so the options are checked when this factory is called.
+  const firstPage = getListContents(options, context)
+  const nextPage = getNextPage(options, context)
   // Options are read inside the generator, so a bad call yields one Failure
   // page instead of throwing.
-  async function* <T = unknown>(
+  return async function* <T = unknown>(
     input: GetAllListContentsOptions
   ): AsyncGenerator<PageResult<T>, void, undefined> {
     let pages: AsyncGenerator<PageResult<T>, void, undefined>
@@ -63,8 +70,8 @@ export const iterateListContents = (
         given as unknown as GetAllListContentsOptions
       const { listName: _l, params: _p, ...request } = query
       pages = followPages<T>(
-        getListContents(options)<T>(query),
-        (nextLink) => getNextPage(options)<T>({ nextLink, ...request }),
+        firstPage<T>(query),
+        (nextLink) => nextPage<T>({ nextLink, ...request }),
         limit
       )
     } catch (error) {
@@ -73,23 +80,28 @@ export const iterateListContents = (
     }
     yield* pages
   }
+}
 
 /**
  * Collects every list item across all pages.
  *
  * Factory form of {@link SiteConnection.getAllListContents}.
  */
-export const getAllListContents =
-  (options: SiteConnectionOptions) =>
-  async <T = unknown>(
+export const getAllListContents = (
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
+) => {
+  const iterate = iterateListContents(options, context)
+  return async <T = unknown>(
     query: GetAllListContentsOptions
   ): Promise<Result<T[]>> => {
     try {
-      return await collect(iterateListContents(options)<T>(query))
+      return await collect(iterate<T>(query))
     } catch (error) {
       return toFailure('getAllListContents', error)
     }
   }
+}
 
 /**
  * Yields folder files one page at a time, following `nextLink`.
@@ -97,9 +109,13 @@ export const getAllListContents =
  * Factory form of {@link SiteConnection.iterateFolderContents}.
  */
 export const iterateFolderContents = (
-  options: SiteConnectionOptions
-): PagedIterator<GetAllFolderContentsOptions> =>
-  async function* <T = unknown>(
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
+): PagedIterator<GetAllFolderContentsOptions> => {
+  // Built once, so the options are checked when this factory is called.
+  const firstPage = getFolderContents(options, context)
+  const nextPage = getNextPage(options, context)
+  return async function* <T = unknown>(
     input: GetAllFolderContentsOptions
   ): AsyncGenerator<PageResult<T>, void, undefined> {
     let pages: AsyncGenerator<PageResult<T>, void, undefined>
@@ -110,8 +126,8 @@ export const iterateFolderContents = (
         given as unknown as GetAllFolderContentsOptions
       const { folder: _f, params: _p, ...request } = query
       pages = followPages<T>(
-        getFolderContents(options)<T>(query),
-        (nextLink) => getNextPage(options)<T>({ nextLink, ...request }),
+        firstPage<T>(query),
+        (nextLink) => nextPage<T>({ nextLink, ...request }),
         limit
       )
     } catch (error) {
@@ -120,20 +136,25 @@ export const iterateFolderContents = (
     }
     yield* pages
   }
+}
 
 /**
  * Collects every file in a folder across all pages.
  *
  * Factory form of {@link SiteConnection.getAllFolderContents}.
  */
-export const getAllFolderContents =
-  (options: SiteConnectionOptions) =>
-  async <T = unknown>(
+export const getAllFolderContents = (
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
+) => {
+  const iterate = iterateFolderContents(options, context)
+  return async <T = unknown>(
     query: GetAllFolderContentsOptions
   ): Promise<Result<T[]>> => {
     try {
-      return await collect(iterateFolderContents(options)<T>(query))
+      return await collect(iterate<T>(query))
     } catch (error) {
       return toFailure('getAllFolderContents', error)
     }
   }
+}

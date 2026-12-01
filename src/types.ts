@@ -499,8 +499,12 @@ export interface ConnectionContext {
 /**
  * Creates an {@link Action} bound to a site. Call it once with your
  * {@link SiteConnectionOptions}, then call the returned action as many times
- * as needed. Write actions accept an optional {@link ConnectionContext} to
- * share the managed digest across actions.
+ * as needed. Every factory accepts an optional {@link ConnectionContext}:
+ * write actions use it to share the managed digest and entity-type cache,
+ * and reads accept it so shared state can be added without changing their
+ * signatures.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
  */
 export type ActionFactory<TParams, TResponse> = (
   options: SiteConnectionOptions,
@@ -779,26 +783,44 @@ export type AddListItemAction = <T = Record<string, unknown>>(
   options: AddListItemOptions
 ) => Promise<Result<CreatedListItem<T>>>
 
-/** Factory for {@link AddListItemAction}. */
+/**
+ * Factory for {@link AddListItemAction}.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type AddListItemActionFactory = (
   options: SiteConnectionOptions,
   context?: ConnectionContext
 ) => AddListItemAction
 
-/** Factory for an {@link ItemsAction} that needs the write context (digest). */
+/**
+ * Factory for an {@link ItemsAction} that needs the write context (digest).
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type ItemsActionFactory<TConfig> = (
   options: SiteConnectionOptions,
   context?: ConnectionContext
 ) => ItemsAction<TConfig>
 
-/** Factory for a {@link PagedAction}. */
+/**
+ * Factory for a {@link PagedAction}.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type PagedActionFactory<TConfig> = (
-  options: SiteConnectionOptions
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
 ) => PagedAction<TConfig>
 
-/** Factory for a {@link TypedAction}. */
+/**
+ * Factory for a {@link TypedAction}.
+ *
+ * @throws {TypeError} When the options are malformed (checked at once, before any I/O).
+ */
 export type TypedActionFactory<TConfig> = (
-  options: SiteConnectionOptions
+  options: SiteConnectionOptions,
+  context?: ConnectionContext
 ) => TypedAction<TConfig>
 
 /** Signature of `createSiteConnection`. */
