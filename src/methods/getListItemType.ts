@@ -21,27 +21,32 @@ export const getListItemType: ActionFactory<GetListItemTypeOptions, string> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async ({ listName, ...optional }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')?$select=ListItemEntityTypeFullName`
+  return async (input) => {
+    try {
+      const { listName, ...optional } = (input ?? {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')?$select=ListItemEntityTypeFullName`
 
-    const config = {
-      url,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.get(config)
-        const results = safeParseItemType(res)
-        return results
-      } catch (error) {
-        return toFailure('getListItemType', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          const results = safeParseItemType(res)
+          return results
+        } catch (error) {
+          return toFailure('getListItemType', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getListItemType', error)
+    }
   }
 }

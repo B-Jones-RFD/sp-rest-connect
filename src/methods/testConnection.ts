@@ -23,19 +23,27 @@ export const testConnection: ActionFactory<RequestOptions, void> = (
 ) => {
   const transport = createTransport(options)
   const { retry } = options
-  return async (optional) =>
-    withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.testConnection({
-          ...(optional.timeout === undefined
-            ? {}
-            : { timeout: optional.timeout }),
-          ...(optional.signal === undefined ? {} : { signal: optional.signal }),
-        })
-        if (!res.success) throw new TransportFailure(res)
-        return success(undefined)
-      } catch (error) {
-        return toFailure('testConnection', error)
-      }
-    })
+  return async (input) => {
+    try {
+      const optional = (input ?? {}) as typeof input
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.testConnection({
+            ...(optional.timeout === undefined
+              ? {}
+              : { timeout: optional.timeout }),
+            ...(optional.signal === undefined
+              ? {}
+              : { signal: optional.signal }),
+          })
+          if (!res.success) throw new TransportFailure(res)
+          return success(undefined)
+        } catch (error) {
+          return toFailure('testConnection', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('testConnection', error)
+    }
+  }
 }

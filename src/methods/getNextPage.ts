@@ -22,38 +22,42 @@ export const getNextPage: PagedActionFactory<GetNextPageOptions> = (
 ) => {
   const transport = createTransport(options)
   const { site, protocol = 'https', retry } = options
-  return async <T = unknown>({
-    nextLink,
-    ...optional
-  }: GetNextPageOptions): Promise<PageResult<T>> => {
-    let origin: string
+  return async <T = unknown>(
+    input: GetNextPageOptions
+  ): Promise<PageResult<T>> => {
     try {
-      origin = new URL(`${protocol}://${site}`).origin
-      if (new URL(nextLink).origin !== origin) {
-        return failure(
-          `Error in getNextPage: nextLink must be on ${origin} (got ${nextLink})`,
-          'UNKNOWN'
-        )
-      }
-    } catch (error) {
-      return toFailure('getNextPage', error)
-    }
-
-    const config = {
-      url: nextLink,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
+      const { nextLink, ...optional } = (input ?? {}) as typeof input
+      let origin: string
       try {
-        const res = await transport.get(config)
-        return safeParseResults(res) as PageResult<T>
+        origin = new URL(`${protocol}://${site}`).origin
+        if (new URL(nextLink).origin !== origin) {
+          return failure(
+            `Error in getNextPage: nextLink must be on ${origin} (got ${nextLink})`,
+            'UNKNOWN'
+          )
+        }
       } catch (error) {
         return toFailure('getNextPage', error)
       }
-    })
+
+      const config = {
+        url: nextLink,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
+      }
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          return safeParseResults(res) as PageResult<T>
+        } catch (error) {
+          return toFailure('getNextPage', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getNextPage', error)
+    }
   }
 }

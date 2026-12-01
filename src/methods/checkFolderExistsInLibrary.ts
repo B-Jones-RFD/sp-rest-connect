@@ -22,27 +22,32 @@ export const checkFolderExistsInLibrary: ActionFactory<
 > = (options) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async ({ folder, ...optional }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Exists`
+  return async (input) => {
+    try {
+      const { folder, ...optional } = (input ?? {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Exists`
 
-    const config = {
-      url,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.get(config)
-        const results = safeParseFolderExists(res)
-        return results
-      } catch (error) {
-        return toFailure('checkFolderExistsInLibrary', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          const results = safeParseFolderExists(res)
+          return results
+        } catch (error) {
+          return toFailure('checkFolderExistsInLibrary', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('checkFolderExistsInLibrary', error)
+    }
   }
 }

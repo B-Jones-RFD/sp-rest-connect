@@ -22,32 +22,35 @@ export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async <T = unknown>({
-    folder,
-    params,
-    ...optional
-  }: GetFolderContentsOptions): Promise<PageResult<T>> => {
-    const baseUrl = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files`
-    const query = params?.toString()
-    const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
+  return async <T = unknown>(
+    input: GetFolderContentsOptions
+  ): Promise<PageResult<T>> => {
+    try {
+      const { folder, params, ...optional } = (input ?? {}) as typeof input
+      const baseUrl = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files`
+      const query = params?.toString()
+      const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
 
-    const config = {
-      url,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.get(config)
-        return safeParseResults(res) as PageResult<T>
-      } catch (error) {
-        return toFailure('getFolderContents', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          return safeParseResults(res) as PageResult<T>
+        } catch (error) {
+          return toFailure('getFolderContents', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getFolderContents', error)
+    }
   }
 }

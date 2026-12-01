@@ -22,30 +22,31 @@ export const getListItem: TypedActionFactory<GetListItemOptions> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async <T = unknown>({
-    listName,
-    spId,
-    ...optional
-  }: GetListItemOptions): Promise<Result<T>> => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`
+  return async <T = unknown>(input: GetListItemOptions): Promise<Result<T>> => {
+    try {
+      const { listName, spId, ...optional } = (input ?? {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`
 
-    const config = {
-      url,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.get(config)
-        return safeParseResult(res) as Result<T>
-      } catch (error) {
-        return toFailure('getListItem', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          return safeParseResult(res) as Result<T>
+        } catch (error) {
+          return toFailure('getListItem', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getListItem', error)
+    }
   }
 }

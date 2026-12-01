@@ -22,35 +22,41 @@ export const createFolderInLibrary: ActionFactory<
 > = (options, context = createConnectionContext(options)) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https' } = options
-  return async ({ requestDigest, folder, ...optional }) => {
-    const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/web/folders`
-    const payload = JSON.stringify({
-      ServerRelativeUrl: `${serverRelativeUrl}/${folder}`,
-    })
+  return async (input) => {
+    try {
+      const { requestDigest, folder, ...optional } = (input ??
+        {}) as typeof input
+      const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/web/folders`
+      const payload = JSON.stringify({
+        ServerRelativeUrl: `${serverRelativeUrl}/${folder}`,
+      })
 
-    return withDigest(
-      'createFolderInLibrary',
-      context,
-      requestDigest,
-      optional,
-      async (digest) => {
-        try {
-          const res = await transport.post({
-            url,
-            headers: {
-              Accept: 'application/json;odata=verbose',
-              'Content-Type': 'application/json',
-              'Content-Length': Buffer.byteLength(payload),
-              'X-RequestDigest': digest,
-            },
-            body: payload,
-            ...optional,
-          })
-          return safeParseServerUrl(res)
-        } catch (error) {
-          return toFailure('createFolderInLibrary', error)
+      return await withDigest(
+        'createFolderInLibrary',
+        context,
+        requestDigest,
+        optional,
+        async (digest) => {
+          try {
+            const res = await transport.post({
+              url,
+              headers: {
+                Accept: 'application/json;odata=verbose',
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(payload),
+                'X-RequestDigest': digest,
+              },
+              body: payload,
+              ...optional,
+            })
+            return safeParseServerUrl(res)
+          } catch (error) {
+            return toFailure('createFolderInLibrary', error)
+          }
         }
-      }
-    )
+      )
+    } catch (error) {
+      return toFailure('createFolderInLibrary', error)
+    }
   }
 }

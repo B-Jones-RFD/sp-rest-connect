@@ -29,46 +29,51 @@ export const addDocumentToLibrary: ActionFactory<
 > = (options, context = createConnectionContext(options)) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https' } = options
-  return async ({
-    requestDigest,
-    folder,
-    fileName,
-    payload,
-    contentLength,
-    ...optional
-  }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files/add(url='${odataLiteral(fileName)}',overwrite=true)`
+  return async (input) => {
+    try {
+      const {
+        requestDigest,
+        folder,
+        fileName,
+        payload,
+        contentLength,
+        ...optional
+      } = (input ?? {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files/add(url='${odataLiteral(fileName)}',overwrite=true)`
 
-    const isStream = payload instanceof Readable
-    const length = isStream ? contentLength : payload.length
+      const isStream = payload instanceof Readable
+      const length = isStream ? contentLength : payload.length
 
-    return withDigest(
-      'addDocumentToLibrary',
-      context,
-      requestDigest,
-      optional,
-      async (digest) => {
-        try {
-          const res = await transport.post({
-            url,
-            headers: {
-              Accept: 'application/json;odata=verbose',
-              'Content-Type': 'application/json;odata=verbose',
-              ...(length === undefined ? {} : { 'Content-Length': length }),
-              'X-RequestDigest': digest,
-            },
-            body: payload,
-            ...optional,
-          })
-          return safeParseServerUrl(res)
-        } catch (error) {
-          return toFailure('addDocumentToLibrary', error)
-        }
-      },
-      // A stream can only be sent once, so a stale-digest retry is impossible.
-      !isStream
-    )
+      return await withDigest(
+        'addDocumentToLibrary',
+        context,
+        requestDigest,
+        optional,
+        async (digest) => {
+          try {
+            const res = await transport.post({
+              url,
+              headers: {
+                Accept: 'application/json;odata=verbose',
+                'Content-Type': 'application/json;odata=verbose',
+                ...(length === undefined ? {} : { 'Content-Length': length }),
+                'X-RequestDigest': digest,
+              },
+              body: payload,
+              ...optional,
+            })
+            return safeParseServerUrl(res)
+          } catch (error) {
+            return toFailure('addDocumentToLibrary', error)
+          }
+        },
+        // A stream can only be sent once, so a stale-digest retry is impossible.
+        !isStream
+      )
+    } catch (error) {
+      return toFailure('addDocumentToLibrary', error)
+    }
   }
 }

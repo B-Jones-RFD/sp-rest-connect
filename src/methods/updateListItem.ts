@@ -28,45 +28,51 @@ export const updateListItem: ActionFactory<UpdateListItemOptions, string> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https' } = options
-  return async ({ requestDigest, listName, spId, patch, ...optional }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`
+  return async (input) => {
+    try {
+      const { requestDigest, listName, spId, patch, ...optional } = (input ??
+        {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`
 
-    const body = await serialiseListItem(
-      'updateListItem',
-      context,
-      listName,
-      patch,
-      optional
-    )
-    if (!body.success) return body
+      const body = await serialiseListItem(
+        'updateListItem',
+        context,
+        listName,
+        patch,
+        optional
+      )
+      if (!body.success) return body
 
-    return withDigest(
-      'updateListItem',
-      context,
-      requestDigest,
-      optional,
-      async (digest) => {
-        try {
-          await transport.post({
-            url,
-            headers: {
-              Accept: 'application/json;odata=verbose',
-              'Content-Type': 'application/json;odata=verbose',
-              'Content-Length': Buffer.byteLength(body.data),
-              'X-RequestDigest': digest,
-              'If-Match': '*',
-              'X-HTTP-Method': 'MERGE',
-            },
-            body: body.data,
-            ...optional,
-          })
-          return success(body.data)
-        } catch (error) {
-          return toFailure('updateListItem', error)
+      return await withDigest(
+        'updateListItem',
+        context,
+        requestDigest,
+        optional,
+        async (digest) => {
+          try {
+            await transport.post({
+              url,
+              headers: {
+                Accept: 'application/json;odata=verbose',
+                'Content-Type': 'application/json;odata=verbose',
+                'Content-Length': Buffer.byteLength(body.data),
+                'X-RequestDigest': digest,
+                'If-Match': '*',
+                'X-HTTP-Method': 'MERGE',
+              },
+              body: body.data,
+              ...optional,
+            })
+            return success(body.data)
+          } catch (error) {
+            return toFailure('updateListItem', error)
+          }
         }
-      }
-    )
+      )
+    } catch (error) {
+      return toFailure('updateListItem', error)
+    }
   }
 }

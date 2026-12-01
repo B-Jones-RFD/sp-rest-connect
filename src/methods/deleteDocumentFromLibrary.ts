@@ -22,32 +22,38 @@ export const deleteDocumentFromLibrary: ActionFactory<
 > = (options, context = createConnectionContext(options)) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https' } = options
-  return async ({ requestDigest, folder, fileName, ...optional }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFileByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}/${fileName}`)}')`
+  return async (input) => {
+    try {
+      const { requestDigest, folder, fileName, ...optional } = (input ??
+        {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFileByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}/${fileName}`)}')`
 
-    return withDigest(
-      'deleteDocumentFromLibrary',
-      context,
-      requestDigest,
-      optional,
-      async (digest) => {
-        try {
-          await transport.post({
-            url,
-            headers: {
-              'X-RequestDigest': digest,
-              'If-Match': '*',
-              'X-HTTP-Method': 'DELETE',
-            },
-            ...optional,
-          })
-          return success(fileName)
-        } catch (error) {
-          return toFailure('deleteDocumentFromLibrary', error)
+      return await withDigest(
+        'deleteDocumentFromLibrary',
+        context,
+        requestDigest,
+        optional,
+        async (digest) => {
+          try {
+            await transport.post({
+              url,
+              headers: {
+                'X-RequestDigest': digest,
+                'If-Match': '*',
+                'X-HTTP-Method': 'DELETE',
+              },
+              ...optional,
+            })
+            return success(fileName)
+          } catch (error) {
+            return toFailure('deleteDocumentFromLibrary', error)
+          }
         }
-      }
-    )
+      )
+    } catch (error) {
+      return toFailure('deleteDocumentFromLibrary', error)
+    }
   }
 }

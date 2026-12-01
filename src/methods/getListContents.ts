@@ -22,32 +22,39 @@ export const getListContents: PagedActionFactory<GetListContentsOptions> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async <T = unknown>({
-    listName,
-    params = undefined,
-    ...optional
-  }: GetListContentsOptions): Promise<PageResult<T>> => {
-    const baseUrl = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items`
-    const query = params?.toString()
-    const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
+  return async <T = unknown>(
+    input: GetListContentsOptions
+  ): Promise<PageResult<T>> => {
+    try {
+      const {
+        listName,
+        params = undefined,
+        ...optional
+      } = (input ?? {}) as typeof input
+      const baseUrl = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items`
+      const query = params?.toString()
+      const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
 
-    const config = {
-      url,
-      headers: {
-        Accept: 'application/json; odata=nometadata',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.get(config)
-        return safeParseResults(res) as PageResult<T>
-      } catch (error) {
-        return toFailure('getListContents', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=nometadata',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          return safeParseResults(res) as PageResult<T>
+        } catch (error) {
+          return toFailure('getListContents', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getListContents', error)
+    }
   }
 }

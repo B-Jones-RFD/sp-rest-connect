@@ -26,58 +26,65 @@ export const queryListItems: ItemsActionFactory<QueryListItemsOptions> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async <T = unknown>({
-    requestDigest,
-    listName,
-    viewXml,
-    pagingInfo,
-    params,
-    ...optional
-  }: QueryListItemsOptions): Promise<Result<T[]>> => {
-    const baseUrl = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/GetItems`
-    const query = params?.toString()
-    const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
-
-    const body = JSON.stringify({
-      query: {
-        __metadata: { type: 'SP.CamlQuery' },
-        ViewXml: viewXml,
-        ...(pagingInfo === undefined
-          ? {}
-          : { ListItemCollectionPosition: { PagingInfo: pagingInfo } }),
-      },
-    })
-
-    return withRetry(retry, optional.signal, () =>
-      withDigest(
-        'queryListItems',
-        context,
+  return async <T = unknown>(
+    input: QueryListItemsOptions
+  ): Promise<Result<T[]>> => {
+    try {
+      const {
         requestDigest,
-        optional,
-        async (digest) => {
-          try {
-            const res = await transport.post({
-              url,
-              headers: {
-                Accept: 'application/json;odata=nometadata',
-                'Content-Type': 'application/json;odata=verbose',
-                'Content-Length': Buffer.byteLength(body),
-                'X-RequestDigest': digest,
-              },
-              body,
-              ...optional,
-            })
-            const page = safeParseResults(res)
-            return page.success
-              ? { success: true, data: page.data as T[] }
-              : page
-          } catch (error) {
-            return toFailure('queryListItems', error)
+        listName,
+        viewXml,
+        pagingInfo,
+        params,
+        ...optional
+      } = (input ?? {}) as typeof input
+      const baseUrl = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/GetItems`
+      const query = params?.toString()
+      const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
+
+      const body = JSON.stringify({
+        query: {
+          __metadata: { type: 'SP.CamlQuery' },
+          ViewXml: viewXml,
+          ...(pagingInfo === undefined
+            ? {}
+            : { ListItemCollectionPosition: { PagingInfo: pagingInfo } }),
+        },
+      })
+
+      return await withRetry(retry, optional.signal, () =>
+        withDigest(
+          'queryListItems',
+          context,
+          requestDigest,
+          optional,
+          async (digest) => {
+            try {
+              const res = await transport.post({
+                url,
+                headers: {
+                  Accept: 'application/json;odata=nometadata',
+                  'Content-Type': 'application/json;odata=verbose',
+                  'Content-Length': Buffer.byteLength(body),
+                  'X-RequestDigest': digest,
+                },
+                body,
+                ...optional,
+              })
+              const page = safeParseResults(res)
+              return page.success
+                ? { success: true, data: page.data as T[] }
+                : page
+            } catch (error) {
+              return toFailure('queryListItems', error)
+            }
           }
-        }
+        )
       )
-    )
+    } catch (error) {
+      return toFailure('queryListItems', error)
+    }
   }
 }

@@ -24,26 +24,31 @@ export const getContextInfo: ActionFactory<RequestOptions, ContextInfo> = (
 ) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async (optional) => {
-    const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/contextinfo`
+  return async (input) => {
+    try {
+      const optional = (input ?? {}) as typeof input
+      const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/contextinfo`
 
-    const config = {
-      url,
-      headers: {
-        Accept: 'application/json;odata=verbose',
-        'Content-Type': 'application/json;odata=verbose',
-      },
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.post(config)
-        return safeParseContextInfo(res)
-      } catch (error) {
-        return toFailure('getFormDigestValue', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json;odata=verbose',
+          'Content-Type': 'application/json;odata=verbose',
+        },
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.post(config)
+          return safeParseContextInfo(res)
+        } catch (error) {
+          return toFailure('getFormDigestValue', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getFormDigestValue', error)
+    }
   }
 }
 
@@ -61,7 +66,11 @@ export const getFormDigestValue: ActionFactory<RequestOptions, string> = (
 ) => {
   const contextInfo = getContextInfo(options)
   return async (optional) => {
-    const info = await contextInfo(optional)
-    return info.success ? success(info.data.digest) : info
+    try {
+      const info = await contextInfo(optional)
+      return info.success ? success(info.data.digest) : info
+    } catch (error) {
+      return toFailure('getFormDigestValue', error)
+    }
   }
 }

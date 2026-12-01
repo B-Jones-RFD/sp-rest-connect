@@ -1784,3 +1784,69 @@ describe('batch', () => {
     })
   })
 })
+
+describe('actions never throw or reject', () => {
+  // Actions that have no required parameters, so null options can succeed.
+  const OPTIONAL_ONLY = new Set(['getFormDigestValue', 'testConnection'])
+
+  it('resolves to a Failure for null options on every action', async () => {
+    const { sp } = await connect(json({}))
+    for (const [name, action] of Object.entries(sp)) {
+      if (name.startsWith('iterate')) {
+        const iterator = (
+          action as (o: unknown) => AsyncGenerator<PageResult<unknown>>
+        )(null)
+        const first = await iterator.next()
+        expect(first.value?.success, name).toBe(false)
+        continue
+      }
+      const call = (action as (o: unknown) => Promise<{ success: boolean }>)(
+        null
+      )
+      await expect(call, name).resolves.toHaveProperty('success')
+      if (!OPTIONAL_ONLY.has(name))
+        expect((await call).success, name).toBe(false)
+    }
+  })
+
+  it('resolves to a Failure for a wrongly typed parameter', async () => {
+    const { sp } = await connect(json({}))
+    const result = await sp.getListItem({
+      listName: 42 as unknown as string,
+      spId: 1,
+    })
+    expect(result.success).toBe(false)
+    expect((result as { error: string }).error).toMatch(
+      /^Error in getListItem: /
+    )
+  })
+
+  it('resolves to a Failure when retryOn throws', async () => {
+    const { sp } = await connect(json('busy', 503), {
+      retry: {
+        retries: 2,
+        baseDelayMs: 1,
+        retryOn: () => {
+          throw new Error('retryOn broke')
+        },
+      },
+    })
+    const result = await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    expect(result.success).toBe(false)
+    expect((result as { error: string }).error).toBe(
+      'Error in getListItem: retryOn broke'
+    )
+  })
+
+  it('getAll… neither throws nor rejects for null options', async () => {
+    const { sp } = await connect(json({}))
+    let call: Promise<{ success: boolean }> | undefined
+    expect(() => {
+      call = sp.getAllListContents(null as never)
+    }).not.toThrow()
+    await expect(call).resolves.toMatchObject({ success: false })
+    await expect(sp.getAllFolderContents(null as never)).resolves.toMatchObject(
+      { success: false }
+    )
+  })
+})

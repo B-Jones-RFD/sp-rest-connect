@@ -22,41 +22,40 @@ export const addAttachmentToListItem: ActionFactory<
 > = (options, context = createConnectionContext(options)) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https' } = options
-  return async ({
-    requestDigest,
-    listName,
-    spId,
-    fileName,
-    payload,
-    ...optional
-  }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')/AttachmentFiles/add(FileName='${odataLiteral(fileName)}')`
+  return async (input) => {
+    try {
+      const { requestDigest, listName, spId, fileName, payload, ...optional } =
+        (input ?? {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')/AttachmentFiles/add(FileName='${odataLiteral(fileName)}')`
 
-    return withDigest(
-      'addAttachmentToListItem',
-      context,
-      requestDigest,
-      optional,
-      async (digest) => {
-        try {
-          const res = await transport.post({
-            url,
-            headers: {
-              Accept: 'application/json;odata=verbose',
-              'Content-Type': 'application/json;odata=verbose',
-              'Content-Length': payload.length,
-              'X-RequestDigest': digest,
-            },
-            body: payload,
-            ...optional,
-          })
-          return safeParseServerUrl(res)
-        } catch (error) {
-          return toFailure('addAttachmentToListItem', error)
+      return await withDigest(
+        'addAttachmentToListItem',
+        context,
+        requestDigest,
+        optional,
+        async (digest) => {
+          try {
+            const res = await transport.post({
+              url,
+              headers: {
+                Accept: 'application/json;odata=verbose',
+                'Content-Type': 'application/json;odata=verbose',
+                'Content-Length': payload.length,
+                'X-RequestDigest': digest,
+              },
+              body: payload,
+              ...optional,
+            })
+            return safeParseServerUrl(res)
+          } catch (error) {
+            return toFailure('addAttachmentToListItem', error)
+          }
         }
-      }
-    )
+      )
+    } catch (error) {
+      return toFailure('addAttachmentToListItem', error)
+    }
   }
 }

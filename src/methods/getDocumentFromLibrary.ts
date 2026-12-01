@@ -27,28 +27,38 @@ export const getDocumentFromLibrary: ActionFactory<
 > = (options) => {
   const transport = createTransport(options)
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
-  return async ({ folder, fileName, binary = true, ...optional }) => {
-    const url = `${protocol}://${
-      site + encodePath(serverRelativeUrl)
-    }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files('${odataLiteral(fileName)}')/$value`
+  return async (input) => {
+    try {
+      const {
+        folder,
+        fileName,
+        binary = true,
+        ...optional
+      } = (input ?? {}) as typeof input
+      const url = `${protocol}://${
+        site + encodePath(serverRelativeUrl)
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files('${odataLiteral(fileName)}')/$value`
 
-    const config = {
-      url,
-      headers: {
-        Accept: 'application/json; odata=verbose',
-      },
-      binary,
-      ...optional,
-    }
-
-    return withRetry(retry, optional.signal, async () => {
-      try {
-        const res = await transport.get(config)
-        const document = safeParseDocument(res)
-        return document
-      } catch (error) {
-        return toFailure('getDocumentFromLibrary', error)
+      const config = {
+        url,
+        headers: {
+          Accept: 'application/json; odata=verbose',
+        },
+        binary,
+        ...optional,
       }
-    })
+
+      return await withRetry(retry, optional.signal, async () => {
+        try {
+          const res = await transport.get(config)
+          const document = safeParseDocument(res)
+          return document
+        } catch (error) {
+          return toFailure('getDocumentFromLibrary', error)
+        }
+      })
+    } catch (error) {
+      return toFailure('getDocumentFromLibrary', error)
+    }
   }
 }
