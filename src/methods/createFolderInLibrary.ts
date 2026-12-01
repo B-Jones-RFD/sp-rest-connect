@@ -6,7 +6,7 @@ import type {
 } from '../types.js'
 import { createTransport } from '../transport.js'
 import { checkCallOptions, optionalDigest, text } from './callOptions.js'
-import { encodePath, safeParseServerUrl } from '../utils.js'
+import { encodePath, safeParseServerUrl, inAction } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
 
@@ -51,7 +51,7 @@ export const createFolderInLibrary: ActionFactory<
               body: payload,
               ...optional,
             })
-            return safeParseServerUrl(res)
+            return inAction('createFolderInLibrary', safeParseServerUrl(res))
           } catch (error) {
             return toFailure('createFolderInLibrary', error)
           }

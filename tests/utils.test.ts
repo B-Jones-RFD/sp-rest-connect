@@ -3,6 +3,7 @@ import { formatError } from './test-utils.js'
 import {
   success,
   failure,
+  inAction,
   safeParseFormDigestValue,
   safeParseContextInfo,
   safeParseResults,
@@ -72,7 +73,7 @@ describe('safeParseFormDigestValue', () => {
 
   it('should fail with invalid JSON', () => {
     const res = '{d: 1'
-    const expected = failure('Unable to parse {d: 1')
+    const expected = failure('Response is not valid JSON')
     const parsed = safeParseFormDigestValue(res)
     expect(parsed).toStrictEqual(expected)
   })
@@ -113,7 +114,7 @@ describe('safeParseResults', () => {
 
   it('should fail with invalid JSON', () => {
     const res = '{d: 1'
-    const expected = failure('Unable to parse {d: 1')
+    const expected = failure('Response is not valid JSON')
     const parsed = safeParseResults(res)
     expect(parsed).toStrictEqual(expected)
   })
@@ -184,7 +185,7 @@ describe('safeParseResult', () => {
 
   it('should fail with invalid JSON', () => {
     const res = '{d: 1'
-    const expected = failure('Unable to parse {d: 1')
+    const expected = failure('Response is not valid JSON')
     const parsed = safeParseResult(res)
     expect(parsed).toStrictEqual(expected)
   })
@@ -253,7 +254,7 @@ describe('safeParseId', () => {
 
   it('should fail with invalid JSON', () => {
     const res = '{d: 1'
-    const expected = failure('Unable to parse {d: 1')
+    const expected = failure('Response is not valid JSON')
     const parsed = safeParseId(res)
     expect(parsed).toStrictEqual(expected)
   })
@@ -304,7 +305,7 @@ describe('safeParseServerUrl', () => {
 
   it('should fail with invalid JSON', () => {
     const res = '{d: 1'
-    const expected = failure('Unable to parse {d: 1')
+    const expected = failure('Response is not valid JSON')
     const parsed = safeParseServerUrl(res)
     expect(parsed).toStrictEqual(expected)
   })
@@ -338,9 +339,7 @@ describe('safeParseItemType', () => {
 
   it('should fail with invalid JSON', () => {
     const res = '{ListItemEntityTypeFullName: SP.Data.MyListItem'
-    const expected = failure(
-      'Unable to parse {ListItemEntityTypeFullName: SP.Data.MyListItem'
-    )
+    const expected = failure('Response is not valid JSON')
     const parsed = safeParseItemType(res)
     expect(parsed).toStrictEqual(expected)
   })
@@ -388,8 +387,22 @@ describe('safeParseFolderExists', () => {
 
   it('should fail with invalid JSON', () => {
     const res = '{d: 1'
-    const expected = failure('Unable to parse {d: 1')
+    const expected = failure('Response is not valid JSON')
     const parsed = safeParseFolderExists(res)
     expect(parsed).toStrictEqual(expected)
+  })
+})
+
+describe('inAction', () => {
+  it('prefixes a failure with the action name', () => {
+    expect(
+      inAction('getListItem', failure('Id not in response'))
+    ).toStrictEqual(failure('Error in getListItem: Id not in response'))
+  })
+
+  it('leaves a success, and an already prefixed failure, alone', () => {
+    expect(inAction('getListItem', success(1))).toStrictEqual(success(1))
+    const done = failure('Error in getFormDigestValue: x')
+    expect(inAction('addListItem', done)).toStrictEqual(done)
   })
 })

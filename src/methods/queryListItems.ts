@@ -13,7 +13,12 @@ import {
   optionalText,
   text,
 } from './callOptions.js'
-import { encodePath, odataLiteral, safeParseResults } from '../utils.js'
+import {
+  encodePath,
+  odataLiteral,
+  safeParseResults,
+  inAction,
+} from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -78,7 +83,7 @@ export const queryListItems: ItemsActionFactory<QueryListItemsOptions> = (
                 body,
                 ...optional,
               })
-              const page = safeParseResults(res)
+              const page = inAction('queryListItems', safeParseResults(res))
               return page.success
                 ? { success: true, data: page.data as T[] }
                 : page

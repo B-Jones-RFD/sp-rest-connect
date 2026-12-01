@@ -6,7 +6,12 @@ import type {
 } from '../types.js'
 import { createTransport } from '../transport.js'
 import { checkCallOptions, text } from './callOptions.js'
-import { encodePath, odataPath, safeParseFolderExists } from '../utils.js'
+import {
+  encodePath,
+  odataPath,
+  safeParseFolderExists,
+  inAction,
+} from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
 
@@ -42,7 +47,10 @@ export const checkFolderExistsInLibrary: ActionFactory<
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.get(config)
-          const results = safeParseFolderExists(res)
+          const results = inAction(
+            'checkFolderExistsInLibrary',
+            safeParseFolderExists(res)
+          )
           return results
         } catch (error) {
           return toFailure('checkFolderExistsInLibrary', error)

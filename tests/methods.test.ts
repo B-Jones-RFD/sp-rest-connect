@@ -14,7 +14,6 @@ import type {
   SiteConnectionOptions,
 } from '../src/index.js'
 import { failure, success } from '../src/utils.js'
-import { formatError } from './test-utils.js'
 import {
   buildType2,
   startNtlmServer,
@@ -291,7 +290,9 @@ describe('shared behaviour', () => {
     const { sp } = await connect(json('not json'))
     await expect(
       sp.getListContents({ listName: 'Tasks' })
-    ).resolves.toStrictEqual(failure('Unable to parse not json', 'PARSE'))
+    ).resolves.toStrictEqual(
+      failure('Error in getListContents: Response is not valid JSON', 'PARSE')
+    )
   })
 })
 
@@ -567,7 +568,9 @@ describe('addListItem', () => {
       payload: typed,
       requestDigest: DIGEST,
     })
-    expect(result).toStrictEqual(failure('Id not in response', 'PARSE'))
+    expect(result).toStrictEqual(
+      failure('Error in addListItem: Id not in response', 'PARSE')
+    )
   })
 })
 
@@ -661,7 +664,11 @@ describe('addAttachmentToListItem', () => {
         fileName: 'a.txt',
         payload: Buffer.alloc(1),
       })
-    ).resolves.toStrictEqual(failure('ServerRelativeUrl not in response'))
+    ).resolves.toStrictEqual(
+      failure(
+        'Error in addAttachmentToListItem: ServerRelativeUrl not in response'
+      )
+    )
   })
 })
 
@@ -720,7 +727,9 @@ describe('getDocumentFromLibrary', () => {
         fileName: 'r.pdf',
         binary: false,
       })
-    ).resolves.toStrictEqual(formatError)
+    ).resolves.toStrictEqual(
+      failure('Error in getDocumentFromLibrary: Incorrect response format')
+    )
   })
 })
 
@@ -931,15 +940,32 @@ describe('paging', () => {
     })
     expect(result).toMatchObject({
       success: false,
-      code: 'UNKNOWN',
+      code: 'INVALID_REQUEST',
       error: expect.stringContaining('nextLink must be on'),
     })
   })
 
-  it('getNextPage rejects an unparsable link without throwing', async () => {
-    const { sp } = await connect(paged([[1]]))
-    const result = await sp.getNextPage({ nextLink: 'not a url' })
-    expect(result.success).toBe(false)
+  it('getNextPage refuses an unparsable link', async () => {
+    const { sp, server } = await connect(paged([[1]]))
+    const result = await sp.getNextPage({ nextLink: 'http://[' })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('getNextPage refuses a link carrying user info, without echoing it', async () => {
+    const { sp, server } = await connect(paged([[1]]))
+    const nextLink = `${server.url.replace('://', '://jsmith:hunter2@')}${SITE_PATH}/_api/web/lists`
+    const result = await sp.getNextPage({ nextLink })
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((result as { error: string }).error).not.toContain('hunter2')
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('getNextPage resolves a relative link against the site', async () => {
+    const { sp, server } = await connect(paged([[1], [2]]))
+    const result = await sp.getNextPage<number>({ nextLink: '_api/web/lists' })
+    expect(result.success).toBe(true)
+    expect(authenticatedLeg(server).url).toBe(`${SITE_PATH}/_api/web/lists`)
   })
 
   it('getAllListContents concatenates every page', async () => {
@@ -1698,7 +1724,8 @@ describe('batch', () => {
     expect(seen).toEqual([
       `GET ${server.url}${SITE_PATH}/_api/web/lists/GetByTitle('T')/items?$top=1 `,
       `POST ${server.url}${SITE_PATH}/_api/web/lists/GetByTitle('T')/items {"Title":"A"}`,
-      `MERGE ${server.url}${SITE_PATH}/_api/web/lists/GetByTitle('T')/items(9) {"Title":"B"}`,
+      // A leading slash is the server root, by URL rules.
+      `MERGE ${server.url}/_api/web/lists/GetByTitle('T')/items(9) {"Title":"B"}`,
       `GET ${server.url}${SITE_PATH}/_api/web/lists `,
     ])
     const outer = writes(server).find((w) => w.url.includes('$batch'))!
@@ -1742,7 +1769,22 @@ describe('batch', () => {
     const result = await sp.batch({
       requests: [{ method: 'GET', path: 'https://evil.example/_api/web' }],
     })
-    expect(result).toMatchObject({ success: false, code: 'UNKNOWN' })
+    expect(result).toMatchObject({
+      success: false,
+      code: 'INVALID_REQUEST',
+      error: expect.stringContaining('requests[0].path must be on'),
+    })
+    const withUser = await sp.batch({
+      requests: [
+        { method: 'GET', path: '_api/web' },
+        {
+          method: 'GET',
+          path: server.url.replace('://', '://jsmith:hunter2@') + '/_api/web',
+        },
+      ],
+    })
+    expect(withUser).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((withUser as { error: string }).error).not.toContain('hunter2')
     expect(server.requests).toHaveLength(0)
   })
 
@@ -1963,6 +2005,34 @@ describe('per-call options', () => {
       expect(type3Field(authenticatedLeg(server), T3_USER)).toBe('User')
     } finally {
       await elsewhere.close()
+    }
+  })
+})
+
+describe('PARSE failures', () => {
+  it('carry the action name and never the response body', async () => {
+    const { sp } = await connect(json('secret-looking body that is not json'))
+    const calls: [string, Promise<unknown>][] = [
+      ['getListContents', sp.getListContents({ listName: 'Tasks' })],
+      ['getListItem', sp.getListItem({ listName: 'Tasks', spId: 1 })],
+      ['getListItemType', sp.getListItemType({ listName: 'Tasks' })],
+      ['getFolderContents', sp.getFolderContents({ folder: 'Docs' })],
+      [
+        'checkFolderExistsInLibrary',
+        sp.checkFolderExistsInLibrary({ folder: 'Docs' }),
+      ],
+      ['getFormDigestValue', sp.getFormDigestValue({})],
+    ]
+    for (const [name, call] of calls) {
+      const result = (await call) as {
+        success: boolean
+        error: string
+        code: string
+      }
+      expect(result.success, name).toBe(false)
+      expect(result.code, name).toBe('PARSE')
+      expect(result.error, name).toMatch(new RegExp(`^Error in ${name}: `))
+      expect(result.error, name).not.toContain('secret-looking')
     }
   })
 })

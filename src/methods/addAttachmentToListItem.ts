@@ -12,7 +12,12 @@ import {
   positiveInteger,
   text,
 } from './callOptions.js'
-import { encodePath, odataLiteral, safeParseServerUrl } from '../utils.js'
+import {
+  encodePath,
+  odataLiteral,
+  safeParseServerUrl,
+  inAction,
+} from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
 
@@ -59,7 +64,7 @@ export const addAttachmentToListItem: ActionFactory<
               body: payload,
               ...optional,
             })
-            return safeParseServerUrl(res)
+            return inAction('addAttachmentToListItem', safeParseServerUrl(res))
           } catch (error) {
             return toFailure('addAttachmentToListItem', error)
           }

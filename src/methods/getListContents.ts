@@ -7,7 +7,12 @@ import type {
 } from '../types.js'
 import { createTransport } from '../transport.js'
 import { checkCallOptions, optionalParams, text } from './callOptions.js'
-import { encodePath, odataLiteral, safeParseResults } from '../utils.js'
+import {
+  encodePath,
+  odataLiteral,
+  safeParseResults,
+  inAction,
+} from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
 
@@ -47,7 +52,10 @@ export const getListContents: PagedActionFactory<GetListContentsOptions> = (
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.get(config)
-          return safeParseResults(res) as PageResult<T>
+          return inAction(
+            'getListContents',
+            safeParseResults(res)
+          ) as PageResult<T>
         } catch (error) {
           return toFailure('getListContents', error)
         }

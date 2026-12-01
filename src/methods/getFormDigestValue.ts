@@ -11,6 +11,7 @@ import {
   safeParseContextInfo,
   success,
   type ContextInfo,
+  inAction,
 } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -42,7 +43,7 @@ export const getContextInfo: ActionFactory<RequestOptions, ContextInfo> = (
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.post(config)
-          return safeParseContextInfo(res)
+          return inAction('getFormDigestValue', safeParseContextInfo(res))
         } catch (error) {
           return toFailure('getFormDigestValue', error)
         }

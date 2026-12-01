@@ -7,9 +7,10 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import { createTransport } from '../transport.js'
+import { createTransport, siteUrl } from '../transport.js'
+import { resolveTarget } from './target.js'
 import { checkCallOptions, optionalDigest, refuse } from './callOptions.js'
-import { encodePath, failure, success } from '../utils.js'
+import { failure, success } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
 import {
@@ -70,9 +71,9 @@ export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
   context = createConnectionContext(options)
 ) => {
   const transport = createTransport(options)
-  const { site, serverRelativeUrl, protocol = 'https' } = options
-  const origin = `${protocol}://${site}`
-  const siteUrl = `${origin}${encodePath(serverRelativeUrl)}`
+  // Paths resolve by URL rules: `_api/…` is under the site, `/_api/…` is
+  // the server root.
+  const base = siteUrl(options)
 
   return async (input) => {
     try {
@@ -81,31 +82,10 @@ export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
       const requests = batchRequests(given)
       if (requests.length === 0) return success([])
 
-      const resolved: ResolvedBatchRequest[] = []
-      for (const req of requests) {
-        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(req.path)) {
-          let target: URL
-          try {
-            target = new URL(req.path)
-          } catch {
-            return failure(
-              `Error in batch: invalid sub-request URL ${req.path}`,
-              'UNKNOWN'
-            )
-          }
-          if (target.origin !== new URL(origin).origin)
-            return failure(
-              `Error in batch: sub-request must be on ${origin} (got ${req.path})`,
-              'UNKNOWN'
-            )
-          resolved.push({ ...req, url: req.path })
-        } else {
-          resolved.push({
-            ...req,
-            url: `${siteUrl}/${req.path.replace(/^\//, '')}`,
-          })
-        }
-      }
+      const resolved: ResolvedBatchRequest[] = requests.map((req, i) => ({
+        ...req,
+        url: resolveTarget(`requests[${i}].path`, base, req.path),
+      }))
 
       return await withDigest(
         'batch',
@@ -117,7 +97,7 @@ export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
           const body = buildBatchBody(resolved, boundary)
           try {
             const res = await transport.request('POST', {
-              url: `${siteUrl}/_api/$batch`,
+              url: `${base}_api/$batch`,
               headers: {
                 Accept: 'application/json;odata=nometadata',
                 'Content-Type': `multipart/mixed; boundary=${boundary}`,

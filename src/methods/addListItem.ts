@@ -13,7 +13,12 @@ import {
   optionalDigest,
   text,
 } from './callOptions.js'
-import { encodePath, odataLiteral, safeParseCreatedItem } from '../utils.js'
+import {
+  encodePath,
+  odataLiteral,
+  safeParseCreatedItem,
+  inAction,
+} from '../utils.js'
 import { toFailure } from '../errors.js'
 import {
   createConnectionContext,
@@ -74,7 +79,10 @@ export const addListItem: AddListItemActionFactory = (
               body: body.data,
               ...optional,
             })
-            return safeParseCreatedItem(result) as Result<CreatedListItem<T>>
+            return inAction(
+              'addListItem',
+              safeParseCreatedItem(result)
+            ) as Result<CreatedListItem<T>>
           } catch (error) {
             return toFailure('addListItem', error)
           }

@@ -6,7 +6,12 @@ import type {
 } from '../types.js'
 import { createTransport } from '../transport.js'
 import { checkCallOptions, text } from './callOptions.js'
-import { encodePath, odataLiteral, safeParseItemType } from '../utils.js'
+import {
+  encodePath,
+  odataLiteral,
+  safeParseItemType,
+  inAction,
+} from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
 
@@ -41,7 +46,7 @@ export const getListItemType: ActionFactory<GetListItemTypeOptions, string> = (
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.get(config)
-          const results = safeParseItemType(res)
+          const results = inAction('getListItemType', safeParseItemType(res))
           return results
         } catch (error) {
           return toFailure('getListItemType', error)

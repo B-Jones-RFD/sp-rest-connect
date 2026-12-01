@@ -18,6 +18,7 @@ import {
   odataLiteral,
   odataPath,
   safeParseServerUrl,
+  inAction,
 } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -71,7 +72,7 @@ export const addDocumentToLibrary: ActionFactory<
               body: payload,
               ...optional,
             })
-            return safeParseServerUrl(res)
+            return inAction('addDocumentToLibrary', safeParseServerUrl(res))
           } catch (error) {
             return toFailure('addDocumentToLibrary', error)
           }

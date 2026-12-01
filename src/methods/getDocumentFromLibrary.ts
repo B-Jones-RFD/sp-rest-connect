@@ -11,6 +11,7 @@ import {
   odataLiteral,
   odataPath,
   safeParseDocument,
+  inAction,
 } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -50,7 +51,10 @@ export const getDocumentFromLibrary: ActionFactory<
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.get(config)
-          const document = safeParseDocument(res)
+          const document = inAction(
+            'getDocumentFromLibrary',
+            safeParseDocument(res)
+          )
           return document
         } catch (error) {
           return toFailure('getDocumentFromLibrary', error)

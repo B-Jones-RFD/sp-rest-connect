@@ -29,6 +29,19 @@ export function failure(error: string, code: FailureCode = 'PARSE'): Failure {
 }
 
 /**
+ * Prefixes a parse failure with the action's name (`Error in <action>: …`).
+ * The `safeParse…` helpers don't know which action called them; every
+ * `Failure` an action returns must say.
+ */
+export function inAction<R extends Result<unknown>>(
+  action: string,
+  result: R
+): R {
+  if (result.success || result.error.startsWith('Error in ')) return result
+  return { ...result, error: `Error in ${action}: ${result.error}` }
+}
+
+/**
  * Escapes a value for use inside an OData string literal (`'...'`) in a URL
  * path: apostrophes are doubled per OData and the result is percent-encoded.
  * `encodeURIComponent` leaves `'` and `()` intact, so the doubled apostrophes
@@ -78,7 +91,7 @@ export function safeParseContextInfo(res: any): Result<ContextInfo> {
         typeof timeout === 'number' && timeout > 0 ? timeout : 1800,
     })
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
 
@@ -98,7 +111,7 @@ export function safeParseItemType(res: any): Result<string> {
       ? success(itemType)
       : failure('Item type not returned')
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
 
@@ -116,7 +129,7 @@ export function safeParseResults(res: any): PageResult<unknown> {
     if (typeof next === 'string' && next.length > 0) page.nextLink = next
     return page
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
 
@@ -126,7 +139,7 @@ export function safeParseResult(res: any): Result<unknown> {
     const result = JSON.parse(res)
     return success<unknown>(result)
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
 
@@ -147,7 +160,7 @@ export function safeParseId(res: any): Result<number> {
       ? success(id)
       : failure('Invalid ID type returned')
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
 
@@ -162,7 +175,7 @@ export function safeParseServerUrl(res: any): Result<string> {
       ? success(url)
       : failure('Invalid ServerRelativeUrl type returned')
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
 
@@ -177,7 +190,7 @@ export function safeParseFolderExists(res: any): Result<boolean> {
       ? success(exists)
       : failure('Invalid Exists type returned')
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
 
@@ -203,6 +216,6 @@ export function safeParseCreatedItem(res: any): Result<CreatedListItem> {
     if (typeof id !== 'number') return failure('Id not in response')
     return success({ ...item, Id: id })
   } catch (error) {
-    return failure(`Unable to parse ${res}`)
+    return failure('Response is not valid JSON')
   }
 }
