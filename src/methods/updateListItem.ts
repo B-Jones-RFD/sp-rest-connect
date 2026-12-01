@@ -21,13 +21,16 @@ import {
 } from '../context.js'
 
 /**
- * Partially updates a list item (OData MERGE). `patch` is a plain object
- * (entity type resolved automatically) or a legacy JSON string. Echoes the
+ * Partially updates a list item (OData MERGE). `patch` is a plain object;
+ * the entity type is resolved automatically. Echoes the
  * serialised patch back.
  *
  * Factory form of {@link SiteConnection.updateListItem}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-lists-and-list-items-with-rest
  */
 export const updateListItem: ActionFactory<UpdateListItemOptions, string> = (
   options,

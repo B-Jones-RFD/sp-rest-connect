@@ -1,11 +1,23 @@
 import type { Failure, Result, RetryOptions } from './types.js'
 
+// Three attempts in all: enough to ride out a brief blip without making a
+// caller wait long on a server that is really down.
 const DEFAULT_RETRIES = 2
+// Short enough that a single retry is barely noticed.
 const DEFAULT_BASE_DELAY_MS = 200
+// Caps one wait, including a server's Retry-After, well under a typical
+// request timeout.
 const DEFAULT_MAX_DELAY_MS = 5000
+// Rate limiting and the gateway errors an IIS or load-balancer restart gives.
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504])
 
-/** Default {@link RetryOptions.retryOn}: transient transport and server errors. */
+/**
+ * The default {@link RetryOptions.retryOn}: `NETWORK`, `TIMEOUT`, and `HTTP`
+ * 429, 502, 503 or 504.
+ *
+ * @param failure The failed attempt.
+ * @returns `true` when the failure is likely to pass on its own.
+ */
 export function isTransientFailure(failure: Failure): boolean {
   switch (failure.code) {
     case 'NETWORK':

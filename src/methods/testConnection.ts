@@ -18,6 +18,8 @@ import { withRetry } from '../retry.js'
  * `SiteConnection` member for full parameter and return documentation.
  *
  * @see https://learn.microsoft.com/openspecs/windows_protocols/ms-nlmp/ (MS-NLMP, the NTLM authentication protocol)
+ *
+ * @throws {TypeError} When `options` are malformed.
  */
 export const testConnection: ActionFactory<RequestOptions, void> = (
   options

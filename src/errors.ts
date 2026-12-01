@@ -10,12 +10,20 @@ import { InvalidRequestError } from './methods/callOptions.js'
  */
 export class SpRestError extends Error {
   readonly name = 'SpRestError'
+  /** HTTP status of the response. */
   readonly status: number
+  /** The response body, as text. */
   readonly body: string
+  /** SharePoint's `{ code, message }`, when the body carried one. */
   readonly details: SharePointError | undefined
   /** Milliseconds the server asked clients to wait (`Retry-After`), if sent. */
   readonly retryAfterMs: number | undefined
 
+  /**
+   * @param status HTTP status of the response.
+   * @param body The response body, as text; SharePoint's error is parsed from it.
+   * @param headers The response headers; `retry-after` is read from them.
+   */
   constructor(
     status: number,
     body: string,
@@ -32,7 +40,12 @@ export class SpRestError extends Error {
 
 /**
  * Parses a `Retry-After` header: either delay-seconds or an HTTP date.
- * Returns milliseconds (never negative), or `undefined` when absent/invalid.
+ *
+ * @param value The header value; the first is used when there are several.
+ * @param now The current time in milliseconds, which an HTTP date is
+ *   measured from. Defaults to `Date.now()`.
+ * @returns Milliseconds to wait (never negative), or `undefined` when the
+ *   header is absent or invalid.
  */
 export function parseRetryAfter(
   value: string | string[] | undefined,
@@ -51,7 +64,10 @@ export function parseRetryAfter(
  * Extracts SharePoint's error object from a response body. Handles both the
  * `odata=verbose` shape (`{ error: { code, message: { value } } }`) and the
  * `odata=nometadata` / `minimalmetadata` shape (`{ 'odata.error': ... }`).
- * Returns `undefined` for anything else.
+ *
+ * @param body The response body, as text.
+ * @returns `{ code, message }` as far as SharePoint gave them, or `undefined`
+ *   when the body isn't a SharePoint error.
  */
 export function parseSharePointError(
   body: unknown

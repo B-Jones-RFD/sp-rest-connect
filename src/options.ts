@@ -1,9 +1,13 @@
 import type { SiteConnectionOptions } from './types.js'
 
+// Longer strings are summarised, so a message never carries a pasted secret
+// or a whole document.
+const SHOWN_MAX = 40
+
 /** Describes a bad value for a message; a long string is summarised. */
 function shown(value: unknown): string {
   if (typeof value === 'string')
-    return value.length > 60
+    return value.length > SHOWN_MAX
       ? `a ${value.length}-character string`
       : `'${value}'`
   if (value === null) return 'null'

@@ -69,6 +69,8 @@ function nextPageFactory(
  * {@link SiteConnectionOptions} to get a reusable action.
  *
  * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-lists-and-list-items-with-rest
+ *
+ * @throws {TypeError} When `options` are malformed.
  */
 export const getNextPage = nextPageFactory('getNextPage')
 
@@ -80,6 +82,8 @@ export const getNextPage = nextPageFactory('getNextPage')
  * your {@link SiteConnectionOptions} to get a reusable action.
  *
  * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-lists-and-list-items-with-rest
+ *
+ * @throws {TypeError} When `options` are malformed.
  */
 export const getNextListContentsPage = nextPageFactory(
   'getNextListContentsPage'
@@ -93,6 +97,8 @@ export const getNextListContentsPage = nextPageFactory(
  * your {@link SiteConnectionOptions} to get a reusable action.
  *
  * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
+ *
+ * @throws {TypeError} When `options` are malformed.
  */
 export const getNextFolderContentsPage = nextPageFactory(
   'getNextFolderContentsPage'

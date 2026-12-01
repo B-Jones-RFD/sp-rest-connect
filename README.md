@@ -91,9 +91,11 @@ More examples, including document upload, are in [`examples/basic.ts`](examples/
 `createSiteConnection(options)` binds every action to one site and returns a
 `SiteConnection`. Creating a connection performs no network I/O; credentials
 are captured in closures and used on each call. It does check the shape of the
-options and throws a `TypeError` for obvious mistakes (a protocol inside
-`site`, a `serverRelativeUrl` without a leading slash), so misconfiguration
-fails at startup rather than as an opaque 404 later.
+options and throws a `TypeError` naming the option and the value it got (a
+protocol inside `site`, a `serverRelativeUrl` without a leading slash, a
+`retry` that isn't an object), so misconfiguration fails at startup rather
+than as an opaque 404 later. Standalone factories and
+`createConnectionContext` check their options the same way.
 
 | Option              | Type                 | Required | Default                    | Description                                                                                                      |
 | ------------------- | -------------------- | -------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -118,6 +120,10 @@ import { getListContents } from '@b-jones-rfd/sp-rest-connect'
 const fetchList = getListContents(siteConnectionOptions)
 const items = await fetchList({ listName: 'Invoices' })
 ```
+
+Every factory takes an optional `ConnectionContext` as its second argument
+(see [the request digest](#write-operations-the-request-digest)), and throws
+a `TypeError` for malformed options, as `createSiteConnection` does.
 
 ### Results
 
@@ -191,7 +197,7 @@ const add = addListItem(options, ctx)
 const remove = deleteListItem(options, ctx) // shares add's digest
 ```
 
-To check credentials at startup, use `testConnection()`: one authenticated
+To check credentials at startup, use `testConnection({})`: one authenticated
 `GET` of the site URL.
 
 ### Creating and updating items
@@ -260,9 +266,10 @@ library name: `'Shared Documents'`, `'Shared Documents/Reports/2026'`.
 
 ### Typing results
 
-`getListContents`, `getFolderContents` and `getListItem` take a type parameter
-for the item shape. It is an assertion, not validation — SharePoint's JSON is
-not checked against it — but it saves a cast at every call site:
+The reads that return items (`getListContents`, `getFolderContents`,
+`getListItem`, `queryListItems`, the next-page actions, and the `getAll*` and
+`iterate*` helpers) take a type parameter for the item shape. On its own it
+is an assertion, not validation: SharePoint's JSON is not checked against it.
 
 ```ts
 type Task = { Id: number; Title: string; Status: 'Open' | 'Done' }
@@ -273,6 +280,19 @@ const res = await connection.getListContents<Task>({
 })
 if (res.success) res.data.filter((t) => t.Status === 'Open')
 ```
+
+To check the items, pass `parse`: it gets each item and returns it typed, or
+throws to reject it. A rejected item fails the call with `PARSE`, naming the
+item. `T` is inferred from `parse`, and a schema library's `parse` fits as is:
+
+```ts
+const res = await connection.getListContents({
+  listName: 'Tasks',
+  parse: (item) => TaskSchema.parse(item), // e.g. a zod schema
+})
+```
+
+`addListItem` takes `parse` too, for the created item; `Id` is kept.
 
 ### Paging
 
@@ -294,19 +314,24 @@ for await (const page of connection.iterateListContents<Task>({
   process(page.data)
 }
 
-// 3. Manually: a single page exposes `nextLink`, which `getNextPage` follows.
+// 3. Manually: a single page exposes `nextLink`, which `getNextListContentsPage` follows.
 const first = await connection.getListContents<Task>({ listName: 'Tasks' })
 if (first.success && first.nextLink) {
-  const second = await connection.getNextPage<Task>({
+  const second = await connection.getNextListContentsPage<Task>({
     nextLink: first.nextLink,
   })
 }
 ```
 
 `getAllFolderContents` / `iterateFolderContents` do the same for document
-library folders. Both `getAll*` and `iterate*` accept `maxPages` to cap the
-walk. `getNextPage` only follows links on the connection's own host, so your
-credentials are never sent elsewhere.
+library folders, and `getNextFolderContentsPage` follows a folder's
+`nextLink`. `getNextPage` follows either; the per-list actions only differ in
+the name their failures carry. Both `getAll*` and `iterate*` accept
+`maxPages` to cap the walk.
+
+A `nextLink` is resolved against the site URL. One on another origin, or
+carrying user info, is refused with `INVALID_REQUEST` before anything is
+sent, so your credentials are never sent elsewhere.
 
 ### Retrying transient failures
 
@@ -381,8 +406,10 @@ if (res.success) {
 }
 ```
 
-`path` is relative to the site (`_api/...`) or an absolute URL on the same
-origin. Defaults per sub-request: `Accept: application/json;odata=nometadata`,
+`path` is resolved against the site URL: `_api/...` is under the site,
+`/_api/...` is the server root, and an absolute URL is used as is. A path on
+another origin, or carrying user info, refuses the whole batch with
+`INVALID_REQUEST` before anything is sent. Defaults per sub-request: `Accept: application/json;odata=nometadata`,
 `Content-Type: application/json;odata=verbose` when there is a body, and
 `If-Match: *` on `MERGE`/`PATCH`/`DELETE`; override any of them with `headers`.
 Bodies that create or merge list items still need `__metadata.type` — the
@@ -402,6 +429,11 @@ Every action accepts:
 
 `getDocumentFromLibrary` additionally accepts `binary` (default `true`), which
 returns the file as a `Buffer`; there is no reason to turn it off.
+
+Options are checked before anything is sent. A missing or malformed value (an
+empty `listName`, an `spId` that isn't a positive integer, a `timeout` of `0`)
+is an `INVALID_REQUEST` failure naming the option. `null` options count as
+none, and options an action doesn't take are ignored.
 
 ### TLS and internal certificates
 
@@ -438,7 +470,8 @@ All option types are exported (`AddListItemOptions`, `GetListContentsOptions`,
 …) and every member below is documented inline, so hovering in your editor
 shows the same details. Every write action also accepts the common
 `requestDigest` option (managed automatically when omitted); `listName` is the
-list's display title.
+list's display title. The reads marked `<T>`, and `addListItem`, also accept
+`parse` (see [Typing results](#typing-results)).
 
 ### Lists
 
@@ -447,7 +480,8 @@ list's display title.
 | `getListContents<T>({ listName, params? })`                      | —                   | `T[]` — one page; `nextLink` set when more remain. ≤ 100 items without `$top`. |
 | `getAllListContents<T>({ listName, params?, maxPages? })`        | —                   | `T[]` — every page concatenated.                                               |
 | `iterateListContents<T>({ listName, params?, maxPages? })`       | —                   | async iterator of `PageResult<T>`.                                             |
-| `getNextPage<T>({ nextLink })`                                   | —                   | `T[]` — the linked page; same-origin links only.                               |
+| `getNextListContentsPage<T>({ nextLink })`                       | —                   | `T[]` — the linked page of a list; same-origin links only.                     |
+| `getNextPage<T>({ nextLink })`                                   | —                   | `T[]` — the linked page of a list or folder; same-origin links only.           |
 | `queryListItems<T>({ listName, viewXml, pagingInfo?, params? })` | —                   | `T[]` — CAML query results via `GetItems`.                                     |
 | `getListItem<T>({ listName, spId })`                             | —                   | `T` — the item object.                                                         |
 | `getListItemType({ listName })`                                  | —                   | `string` — e.g. `'SP.Data.InvoicesListItem'`.                                  |
@@ -463,6 +497,7 @@ list's display title.
 | `getFolderContents<T>({ folder, params? })`                           | —                               | `T[]` — one page of `SP.File` objects (`Name`, `Length`, …); `nextLink` when more remain. |
 | `getAllFolderContents<T>({ folder, params?, maxPages? })`             | —                               | `T[]` — every page concatenated.                                                          |
 | `iterateFolderContents<T>({ folder, params?, maxPages? })`            | —                               | async iterator of `PageResult<T>`.                                                        |
+| `getNextFolderContentsPage<T>({ nextLink })`                          | —                               | `T[]` — the linked page of a folder; same-origin links only.                              |
 | `getDocumentFromLibrary({ folder, fileName })`                        | —                               | `Buffer` — file contents.                                                                 |
 | `getDocumentStreamFromLibrary({ folder, fileName })`                  | —                               | `Readable` — file contents, unbuffered.                                                   |
 | `checkFolderExistsInLibrary({ folder })`                              | —                               | `boolean` — a missing folder is a successful `false`.                                     |
@@ -500,7 +535,7 @@ issue.
 - **`hostname` is now `workstation`, and defaults to `''`.** Rename the
   option. Leave it out to send no workstation name (your host name was sent
   before); set `workstation: os.hostname()` to keep the old behaviour.
-- **`getAuthToken` is gone.** Use `testConnection()` to check credentials.
+- **`getAuthToken` is gone.** Use `testConnection({})` to check credentials.
 - **`username` may carry the domain.** `CORP\jsmith` and `jsmith@corp.local`
   are split into user and domain; an explicit `domain` still wins.
 - **`password` must not be empty.** An empty one throws a `TypeError` when the
@@ -515,6 +550,19 @@ issue.
 - **A write that SharePoint doesn't challenge now fails.** Before, its body was
   never sent and the unauthenticated answer was returned as if the write had
   succeeded; now it is a `PROTOCOL` failure.
+- **Malformed options are refused before anything is sent.** A value that
+  used to be passed through, such as an `spId` of `0` or an empty
+  `listName`, is now an `INVALID_REQUEST` failure naming the option, and a
+  non-object `payload` is `INVALID_REQUEST` rather than `UNKNOWN`. Handle
+  `INVALID_REQUEST` where you handled `UNKNOWN`.
+- **Refused targets are `INVALID_REQUEST`.** A `nextLink` or batch `path` on
+  another origin was `UNKNOWN`; one carrying user info was sent. Both are
+  now refused with `INVALID_REQUEST`.
+- **A batch `path` that starts with `/` means the server root.** Drop the
+  leading slash (`_api/web/…`) to stay under the site.
+- **Standalone factories and `createConnectionContext` throw a `TypeError`
+  for malformed options**, as `createSiteConnection` always has. Before, they
+  returned an action that failed when called.
 
 ## Migrating to 5.0
 
@@ -533,17 +581,18 @@ Everything added in 4.x — structured `Failure` codes, `signal`, `agentOptions`
 
 ## Contributing
 
-This is a personal project maintained for my own use. It is published so it
-can be installed, but I am not accepting issues or pull requests at this time.
-Security reports are the exception; see [SECURITY.md](./SECURITY.md).
+This is a personal project, published so it can be installed; it isn't
+accepting contributions. Bug reports are welcome as
+[GitHub issues](https://github.com/B-Jones-RFD/sp-rest-connect/issues).
+Report security problems privately; see [SECURITY.md](./SECURITY.md).
 
-If you want to build it locally:
+To build it locally:
 
 ```sh
 pnpm install
-pnpm dev        # vitest in watch mode
-pnpm ci         # lint, test, build, package checks
-pnpm docs       # generate the API reference into docs/
+pnpm dev            # vitest in watch mode
+pnpm run ci         # lint, test, build, package checks, TypeScript floor
+pnpm run docs       # generate the API reference into docs/
 ```
 
 ## Versioning

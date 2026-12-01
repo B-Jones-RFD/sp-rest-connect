@@ -65,6 +65,9 @@ function batchRequests(given: Record<string, unknown>): BatchRequest[] {
  * Factory form of {@link SiteConnection.batch}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/make-batch-requests-with-the-rest-apis
  */
 export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
   options,

@@ -53,6 +53,8 @@ async function collect<T>(
  * {@link SiteConnectionOptions} to get a reusable iterator.
  *
  * @throws {TypeError} When `options` are malformed.
+ *
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-lists-and-list-items-with-rest
  */
 export const iterateListContents = (
   options: SiteConnectionOptions,
@@ -90,6 +92,9 @@ export const iterateListContents = (
  * Collects every list item across all pages.
  *
  * Factory form of {@link SiteConnection.getAllListContents}.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-lists-and-list-items-with-rest
  */
 export const getAllListContents = (
   options: SiteConnectionOptions,
@@ -111,6 +116,9 @@ export const getAllListContents = (
  * Yields folder files one page at a time, following `nextLink`.
  *
  * Factory form of {@link SiteConnection.iterateFolderContents}.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
  */
 export const iterateFolderContents = (
   options: SiteConnectionOptions,
@@ -146,6 +154,9 @@ export const iterateFolderContents = (
  * Collects every file in a folder across all pages.
  *
  * Factory form of {@link SiteConnection.getAllFolderContents}.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
  */
 export const getAllFolderContents = (
   options: SiteConnectionOptions,

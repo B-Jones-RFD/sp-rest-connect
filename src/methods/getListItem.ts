@@ -24,6 +24,9 @@ import { withRetry } from '../retry.js'
  * Factory form of {@link SiteConnection.getListItem}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
+ *
+ * @throws {TypeError} When `options` are malformed.
+ * @see https://learn.microsoft.com/sharepoint/dev/sp-add-ins/working-with-lists-and-list-items-with-rest
  */
 export const getListItem: TypedActionFactory<GetListItemOptions> = (
   options

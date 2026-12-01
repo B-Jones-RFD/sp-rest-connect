@@ -52,8 +52,11 @@ export type SharePointError = {
  * for `HTTP`/`AUTH` failures when SharePoint supplied them.
  */
 export type Failure = {
+  /** Always `false`; narrow on it. */
   success: false
+  /** `Error in <action>: …`, for logging. Never branch on it. */
   error: string
+  /** What went wrong. Branch on this. */
   code: FailureCode
   /** HTTP status code, for `HTTP` and `AUTH` failures, and `PROTOCOL` failures that came with one. */
   status?: number
@@ -265,6 +268,7 @@ export type ListItemPayload = Record<string, unknown>
 /** The item SharePoint returns after a create: your fields plus the new `Id`. */
 export type CreatedListItem<T = Record<string, unknown>> = T & { Id: number }
 
+/** Options for {@link SiteConnection.addAttachmentToListItem}. */
 export type AddAttachmentToListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -276,6 +280,7 @@ export type AddAttachmentToListItemOptions = AuthenticatedRequestOptions & {
   payload: Buffer
 }
 
+/** Options for {@link SiteConnection.addDocumentToLibrary}. */
 export type AddDocumentToLibraryOptions = AuthenticatedRequestOptions & {
   /**
    * Target folder path relative to `serverRelativeUrl`, starting with the
@@ -295,6 +300,7 @@ export type AddDocumentToLibraryOptions = AuthenticatedRequestOptions & {
   contentLength?: number
 }
 
+/** Options for {@link SiteConnection.addListItem}. */
 export type AddListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -306,11 +312,13 @@ export type AddListItemOptions = AuthenticatedRequestOptions & {
   payload: ListItemPayload
 }
 
+/** Options for {@link SiteConnection.checkFolderExistsInLibrary}. */
 export interface CheckFolderExistsInLibraryOptions extends RequestOptions {
   /** Folder path relative to `serverRelativeUrl` (e.g. `'Shared Documents/Reports'`). */
   folder: string
 }
 
+/** Options for {@link SiteConnection.createFolderInLibrary}. */
 export type CreateFolderInLibraryOptions = AuthenticatedRequestOptions & {
   /**
    * Folder path to create, relative to `serverRelativeUrl`
@@ -319,6 +327,7 @@ export type CreateFolderInLibraryOptions = AuthenticatedRequestOptions & {
   folder: string
 }
 
+/** Options for {@link SiteConnection.deleteDocumentFromLibrary}. */
 export type DeleteDocumentFromLibraryOptions = AuthenticatedRequestOptions & {
   /** Folder containing the file, relative to `serverRelativeUrl`. */
   folder: string
@@ -326,6 +335,7 @@ export type DeleteDocumentFromLibraryOptions = AuthenticatedRequestOptions & {
   fileName: string
 }
 
+/** Options for {@link SiteConnection.deleteListItem}. */
 export type DeleteListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -333,6 +343,7 @@ export type DeleteListItemOptions = AuthenticatedRequestOptions & {
   spId: number
 }
 
+/** Options for {@link SiteConnection.getDocumentFromLibrary}. */
 export interface GetDocumentFromLibraryOptions extends RequestOptions {
   /** Folder containing the file, relative to `serverRelativeUrl`. */
   folder: string
@@ -347,6 +358,7 @@ export interface GetDocumentFromLibraryOptions extends RequestOptions {
   binary?: boolean
 }
 
+/** Options for {@link SiteConnection.getDocumentStreamFromLibrary}. */
 export interface GetDocumentStreamFromLibraryOptions extends RequestOptions {
   /** Folder containing the file, relative to `serverRelativeUrl`. */
   folder: string
@@ -354,6 +366,7 @@ export interface GetDocumentStreamFromLibraryOptions extends RequestOptions {
   fileName: string
 }
 
+/** Options for {@link SiteConnection.getFolderContents}. */
 export interface GetFolderContentsOptions extends RequestOptions {
   /** Folder path relative to `serverRelativeUrl` (e.g. `'Shared Documents'`). */
   folder: string
@@ -361,6 +374,7 @@ export interface GetFolderContentsOptions extends RequestOptions {
   params?: URLSearchParams
 }
 
+/** Options for {@link SiteConnection.getListContents}. */
 export interface GetListContentsOptions extends RequestOptions {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -372,7 +386,7 @@ export interface GetListContentsOptions extends RequestOptions {
   params?: URLSearchParams
 }
 
-/** Options for following a {@link Page.nextLink}. */
+/** Options for following a page's `nextLink` (see {@link Page}). */
 export interface GetNextPageOptions extends RequestOptions {
   /** The `nextLink` from a previous page. Must point at the connection's own host. */
   nextLink: string
@@ -387,7 +401,9 @@ export interface PagingOptions {
   maxPages?: number
 }
 
+/** Options for {@link SiteConnection.getAllListContents} and {@link SiteConnection.iterateListContents}. */
 export type GetAllListContentsOptions = GetListContentsOptions & PagingOptions
+/** Options for {@link SiteConnection.getAllFolderContents} and {@link SiteConnection.iterateFolderContents}. */
 export type GetAllFolderContentsOptions = GetFolderContentsOptions &
   PagingOptions
 
@@ -420,11 +436,14 @@ export type BatchMethod = 'GET' | 'POST' | 'PATCH' | 'MERGE' | 'DELETE'
 
 /** One sub-request of a `$batch` call. */
 export interface BatchRequest {
+  /** HTTP method of the sub-request. */
   method: BatchMethod
   /**
-   * Site-relative REST path starting with `_api/`, e.g.
-   * `_api/web/lists/GetByTitle('Tasks')/items?$top=5`, or an absolute URL on
-   * the connection's own origin.
+   * Where the sub-request goes, resolved against the site URL by URL rules:
+   * `_api/web/lists/GetByTitle('Tasks')/items?$top=5` is under the site,
+   * `/_api/…` is the server root, and an absolute URL is used as is. It must
+   * be on the connection's origin without user info, or the whole batch is
+   * an `INVALID_REQUEST` failure.
    */
   path: string
   /**
@@ -439,21 +458,25 @@ export interface BatchRequest {
 
 /** Response to one {@link BatchRequest}, in request order. */
 export interface BatchResponse {
+  /** HTTP status of the sub-request. */
   status: number
   /** `true` for a 2xx status. */
   ok: boolean
   /** Lower-cased header names. */
   headers: Record<string, string>
+  /** The sub-request's body, as text. */
   body: string
   /** Parsed body when the part is JSON and parses; otherwise `undefined`. */
   json?: unknown
 }
 
+/** Options for {@link SiteConnection.batch}. */
 export type BatchOptions = AuthenticatedRequestOptions & {
   /** Sub-requests, executed in order. Consecutive writes share one changeset. */
   requests: BatchRequest[]
 }
 
+/** Options for {@link SiteConnection.getListItem}. */
 export interface GetListItemOptions extends RequestOptions {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -461,11 +484,13 @@ export interface GetListItemOptions extends RequestOptions {
   spId: number
 }
 
+/** Options for {@link SiteConnection.getListItemType}. */
 export interface GetListItemTypeOptions extends RequestOptions {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
 }
 
+/** Options for {@link SiteConnection.updateListItem}. */
 export type UpdateListItemOptions = AuthenticatedRequestOptions & {
   /** List display title, as shown in the SharePoint UI (not the URL segment). */
   listName: string
@@ -508,7 +533,9 @@ export interface EntityTypeCache {
  * const update = updateListItem(options, ctx)
  */
 export interface ConnectionContext {
+  /** The managed request digest, fetched once and shared by write actions. */
   digests: DigestCache
+  /** Each list's entity type (`__metadata.type`), looked up once per list. */
   entityTypes: EntityTypeCache
 }
 

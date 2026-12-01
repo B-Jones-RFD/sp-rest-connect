@@ -11,16 +11,26 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { env } from './env.ts'
 
+// Settings come from the environment (SP_USERNAME, SP_PASSWORD, SP_SITE such
+// as sharepoint.contoso.local, SP_SITE_PATH such as /sites/finance, and
+// optionally SP_DOMAIN, the NetBIOS domain), so nothing secret is written here.
 const siteConnectionOptions: SiteConnectionOptions = {
-  username: 'jsmith',
-  password: process.env.SP_PASSWORD ?? '',
-  domain: 'CONTOSO', // NetBIOS domain, not a DNS name
-  site: 'sharepoint.contoso.local',
-  serverRelativeUrl: '/sites/finance',
+  username: env('SP_USERNAME'),
+  password: env('SP_PASSWORD'),
+  site: env('SP_SITE'),
+  serverRelativeUrl: env('SP_SITE_PATH'),
+  ...(process.env.SP_DOMAIN ? { domain: process.env.SP_DOMAIN } : {}),
 }
 
 const connection = createSiteConnection(siteConnectionOptions)
+
+// Checking the credentials once at startup
+export async function checkCredentials() {
+  const res = await connection.testConnection({})
+  if (!res.success) throw new Error(res.error)
+}
 
 const params = new URLSearchParams({
   $select: 'Id,Title',

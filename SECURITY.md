@@ -7,9 +7,9 @@ so security reports are taken seriously.
 
 | Version | Supported                             |
 | ------- | ------------------------------------- |
-| 5.x     | Yes                                   |
-| 4.x     | Security fixes only, until 2027-04-10 |
-| < 4.0   | No                                    |
+| 6.x     | Yes                                   |
+| 5.x     | Security fixes only, until 2027-06-01 |
+| < 5.0   | No                                    |
 
 ## Reporting a vulnerability
 
@@ -25,19 +25,25 @@ available.
 
 ## Scope notes
 
-- Credentials are held in memory for the lifetime of a connection and sent
-  only to the host named in `site`. `getNextPage` refuses links on any other
-  origin for this reason.
-- The NTLMv2 handshake and transport are
-  [`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake),
-  from the same author. It will not downgrade to NTLMv1 or LM responses.
-- Every request goes to the connection's origin: ntlm-handshake refuses any
-  other origin, or a URL carrying user info, before anything is sent. The
-  `Authorization`, `Connection` and `Host` headers are set by the handshake
+- **Where credentials are held:** in memory, for the lifetime of a connection
+  or standalone action. Nothing is written to disk.
+- **Which host receives them:** only the origin named by `protocol` and
+  `site`. Every request is resolved against the site URL. A caller-supplied
+  target, such as a `nextLink` for `getNextPage`, `getNextListContentsPage`
+  or `getNextFolderContentsPage`, or a batch sub-request's `path`, is refused
+  with `INVALID_REQUEST` before anything is sent when it is on another origin
+  or carries user info.
+- **What a caller can't change:** options an action doesn't take are
+  ignored, so a call can't be redirected or have its credentials or headers
+  replaced. `Authorization`, `Connection` and `Host` are set by the handshake
   and can't be overridden.
-- No workstation name is sent in the handshake unless `workstation` is set,
-  so the client's host name is not disclosed.
-- Failure messages never contain credentials.
-- TLS verification is on by default; `agentOptions.rejectUnauthorized` and
-  `agentOptions.ca` exist so that it can be configured without disabling it
-  process-wide.
+- **The handshake:** NTLMv2 through
+  [`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake),
+  from the same author. It won't downgrade to NTLMv1 or LM responses. No
+  workstation name is sent unless `workstation` is set, so the client's host
+  name is not disclosed.
+- **What is logged:** nothing; the package doesn't log. A `Failure`'s `error`
+  and `details` never contain the password or the request digest.
+- **TLS:** verification is on by default. `agentOptions.ca` and
+  `agentOptions.rejectUnauthorized` exist so it can be configured per
+  connection without turning it off process-wide.
