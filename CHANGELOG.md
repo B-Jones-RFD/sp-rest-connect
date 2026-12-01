@@ -1,5 +1,86 @@
 # @b-jones-rfd/sp-rest-connect
 
+## 6.0.0
+
+### Major Changes
+
+- 7c81d92: **ESM only, and Node.js 22.12 or later.**
+
+  **Breaking changes**
+
+  - **ESM only.** The package is `"type": "module"` and publishes one ES module build; the CommonJS build and the `import`/`require` conditions are gone. ESM projects need no change. On Node 22.12 and later a CommonJS project can still `require('@b-jones-rfd/sp-rest-connect')`, without a warning.
+  - **Node.js 22.12 or later.** `engines.node` is `>=22.12.0`, and Node 20 is no longer supported. Upgrade Node first.
+
+- 7c81d92: Every factory checks its options
+
+  - **`validateSiteConnectionOptions` checks more:** that the options are an object, plus `domain`, `workstation`, `agentOptions` and `retry` (`retries`, `baseDelayMs`, `maxDelayMs`, `retryOn`). Every message names the option and the value it got, but never the password.
+  - **Every factory takes an optional `ConnectionContext`**, reads included (`getListContents(options, context)`), so one context can be shared across all of them. `createSiteConnection` passes its own to every action.
+
+  **Breaking changes**
+
+  - **Standalone action factories and `createConnectionContext` now throw a `TypeError` for malformed options**, as `createSiteConnection` always has. Before, they returned an action that failed when called. Fix the options; the message names the one that's wrong.
+
+- 7c81d92: **NTLM through `@b-jones-rfd/ntlm-handshake`.**
+
+  The built-in NTLMv2 transport is replaced by `@b-jones-rfd/ntlm-handshake`, the package's first runtime dependency. New action `testConnection`. New failure codes `PROTOCOL` and `INVALID_REQUEST`. NTLM-related `error` messages are worded differently; branch on `code`, not on the text.
+
+  **Breaking changes**
+
+  - **`hostname` is replaced by `workstation`, which defaults to `''`.** Rename the option. To keep sending the host name, set `workstation: os.hostname()`.
+  - **`getAuthToken` is removed.** Use `testConnection()` to check credentials.
+  - **`username` is split on `DOMAIN\user` and `user@domain`.** An explicit `domain` still wins.
+  - **An empty `password` throws a `TypeError`** when the connection or factory is created.
+  - **Requests time out after 30 s without data by default** (per handshake leg); before, there was no timeout. A per-call `timeout` must be a positive integer, and `0` or less is an `INVALID_REQUEST` failure.
+  - **`FailureCode` gains `PROTOCOL` and `INVALID_REQUEST`.** Add both to any exhaustive `switch`. A server that can't do NTLMv2 is now `PROTOCOL`, not `UNKNOWN`.
+  - **A write whose first leg SharePoint doesn't challenge fails with `PROTOCOL`.** Before, its body was never sent and the unauthenticated answer was returned as a success.
+
+- 7c81d92: Per-call options are checked before anything is sent
+
+  - **Malformed options are an `INVALID_REQUEST` failure** naming the option, returned before any request: a missing or empty `listName`, `folder`, `fileName`, `viewXml` or `nextLink`; an `spId` that isn't a positive integer; a `payload` or `patch` of the wrong type; a malformed `params`, `binary`, `contentLength`, `requestDigest` or batch sub-request; a `maxPages` that isn't a positive integer; a `timeout` that isn't a positive integer; a `signal` that isn't an `AbortSignal`. `null` options count as none.
+  - **Options an action doesn't take are ignored.** Before, extra keys were passed through to the transport, so an untyped caller could change the request's URL, headers or credentials.
+
+  **Breaking changes**
+
+  - **Calls that used to be sent with a malformed value are now refused with `INVALID_REQUEST`**, and non-object `payload`s, which were `UNKNOWN`, are `INVALID_REQUEST` too. Check the values you pass, and handle `INVALID_REQUEST` where you handled `UNKNOWN`.
+
+- 7c81d92: Caller-supplied targets are resolved by URL rules and refused as `INVALID_REQUEST`
+
+  - **`getNextPage` and `batch` refuse a target on another origin, or one carrying user info, with `INVALID_REQUEST`** before anything is sent (was `UNKNOWN`, and user info wasn't checked). Messages never repeat the user info.
+  - **`nextLink` and batch `path` are resolved against the site URL by URL rules.** A relative `nextLink` now works.
+
+  **Breaking changes**
+
+  - **A batch `path` that starts with `/` now means the server root**, not the site. Drop the leading slash (`_api/web/…`) to stay under the site.
+  - **A refused `nextLink` or batch `path` is `INVALID_REQUEST`, not `UNKNOWN`.**
+
+### Minor Changes
+
+- 7c81d92: `getNextListContentsPage` and `getNextFolderContentsPage`
+
+  - **New actions `getNextListContentsPage` and `getNextFolderContentsPage`**, as connection methods and standalone factories. They follow a `nextLink` like `getNextPage`, which stays, and report failures under their own names. `getAllListContents`, `iterateListContents` and the folder equivalents now use them, so a failing later page reads `Error in getNextListContentsPage: …` (or `…FolderContentsPage`).
+
+- 7c81d92: Optional `parse` to check the items a read returns
+
+  - **New per-call `parse?: (item: unknown) => T`** on `getListContents`, `getAllListContents`, `iterateListContents`, `getFolderContents`, `getAllFolderContents`, `iterateFolderContents`, `getNextPage`, `queryListItems` and `getListItem`, and on `addListItem` for the created item. `T` is inferred from it. When `parse` throws, the call fails with `PARSE` and names the item (`item 3 rejected by parse: …`). A schema library's `parse` fits as is. Without `parse`, items are returned unchecked as before.
+  - New exported type: `ParseOptions`.
+
+### Patch Changes
+
+- 7c81d92: Actions no longer reject or throw on bad input
+
+  - **Every action resolves to a `Result`.** Calling an action with `null` options, a wrongly typed parameter, or a `retryOn` that throws now gives a `Failure` instead of a rejected promise. `getAllListContents` and `getAllFolderContents` no longer throw synchronously, and `iterateListContents` and `iterateFolderContents` yield a `Failure` page.
+
+- 7c81d92: Documentation brought up to date
+
+  - **API reference:** every option type and member now has JSDoc. Each action factory links its SharePoint REST reference and documents the `TypeError` it throws. The broken `Page.nextLink` link is fixed.
+  - **README:** `parse`, the per-list next-page actions, batch path resolution, option checks, a complete Migrating to 6.0, and Contributing (bug reports welcome as GitHub issues).
+  - **SECURITY.md:** 6.x is supported, and 5.x gets security fixes until 2027-06-01. The scope notes cover credential handling, refused targets and logging.
+
+- 7c81d92: `PARSE` failures name their action
+
+  - **Every `PARSE` failure's `error` starts with `Error in <action>:`**, like every other failure. Before, messages such as `Results not in response` had no prefix.
+  - **A body that isn't JSON is no longer copied into `error`.** The message is `Response is not valid JSON`.
+
 ## 5.1.1
 
 ### Patch Changes
