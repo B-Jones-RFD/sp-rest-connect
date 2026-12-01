@@ -5,7 +5,7 @@
  */
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { NTLM_FLAGS } from '../src/ntlm/messages'
+import { NTLM_FLAGS } from '../src/ntlm/messages.js'
 
 export const SERVER_CHALLENGE = Buffer.from('0123456789abcdef', 'hex')
 export const TARGET_INFO = Buffer.from(

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatError } from './test-utils'
+import { formatError } from './test-utils.js'
 import {
   success,
   failure,
@@ -13,7 +13,7 @@ import {
   safeParseServerUrl,
   safeParseItemType,
   safeParseFolderExists,
-} from '../src/utils'
+} from '../src/utils.js'
 
 describe('safeParseAuthToken', () => {
   const fixture = 'NTLM testtokenvalue'

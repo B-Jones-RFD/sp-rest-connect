@@ -3,17 +3,17 @@ import type {
   RequestOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { post } from '../ntlm'
+import { post } from '../ntlm/index.js'
 import {
   encodePath,
   safeParseContextInfo,
   success,
   type ContextInfo,
-} from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+} from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Fetches `/_api/contextinfo` and returns both the digest and its lifetime.

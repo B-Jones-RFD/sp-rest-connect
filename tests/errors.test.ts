@@ -4,8 +4,8 @@ import {
   parseSharePointError,
   parseRetryAfter,
   toFailure,
-} from '../src/errors'
-import { TimeoutError } from '../src/ntlm/request'
+} from '../src/errors.js'
+import { TimeoutError } from '../src/ntlm/request.js'
 
 describe('parseSharePointError', () => {
   it('reads the odata=verbose shape', () => {

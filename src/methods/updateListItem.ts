@@ -3,16 +3,16 @@ import type {
   UpdateListItemOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { post } from '../ntlm'
-import { encodePath, odataLiteral, success } from '../utils'
-import { toFailure } from '../errors'
+import { post } from '../ntlm/index.js'
+import { encodePath, odataLiteral, success } from '../utils.js'
+import { toFailure } from '../errors.js'
 import {
   createConnectionContext,
   withDigest,
   serialiseListItem,
-} from '../context'
+} from '../context.js'
 
 /**
  * Partially updates a list item (OData MERGE). `patch` is a plain object

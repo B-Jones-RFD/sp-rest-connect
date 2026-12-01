@@ -4,12 +4,12 @@ import type {
   GetListContentsOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { get } from '../ntlm'
-import { encodePath, odataLiteral, safeParseResults } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+import { get } from '../ntlm/index.js'
+import { encodePath, odataLiteral, safeParseResults } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Queries list items with optional OData `params`. Returns the OData `value` array.

@@ -6,10 +6,10 @@ import type {
   RequestOptions,
   Result,
   SiteConnectionOptions,
-} from './types'
-import { getContextInfo } from './methods/getFormDigestValue'
-import { getListItemType } from './methods/getListItemType'
-import { failure, success } from './utils'
+} from './types.js'
+import { getContextInfo } from './methods/getFormDigestValue.js'
+import { getListItemType } from './methods/getListItemType.js'
+import { failure, success } from './utils.js'
 
 /** Refresh the digest this long before SharePoint says it expires. */
 const REFRESH_MARGIN_MS = 60_000

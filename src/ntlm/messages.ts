@@ -7,7 +7,7 @@
  * A Type 2 message without target info is rejected rather than downgraded.
  */
 import { createHmac, randomBytes } from 'node:crypto'
-import { md4 } from './md4'
+import { md4 } from './md4.js'
 
 export const NTLM_FLAGS = {
   NegotiateUnicode: 0x00000001,

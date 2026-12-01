@@ -1,4 +1,4 @@
-import type { Failure, Result, RetryOptions } from './types'
+import type { Failure, Result, RetryOptions } from './types.js'
 
 const DEFAULT_RETRIES = 2
 const DEFAULT_BASE_DELAY_MS = 200

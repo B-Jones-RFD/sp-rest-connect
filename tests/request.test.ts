@@ -1,15 +1,15 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { request } from '../src/ntlm/request'
-import { get, post, auth } from '../src/ntlm'
+import { request } from '../src/ntlm/request.js'
+import { get, post, auth } from '../src/ntlm/index.js'
 import {
   startNtlmServer,
   buildType2,
   V2_FLAGS,
   type NtlmTestServer,
-} from './ntlm-server'
-import { NTLM_FLAGS } from '../src/ntlm/messages'
+} from './ntlm-server.js'
+import { NTLM_FLAGS } from '../src/ntlm/messages.js'
 
 const creds = {
   username: 'User',

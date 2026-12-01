@@ -6,11 +6,11 @@ import type {
   Result,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
-import { success } from '../utils'
-import { getListContents } from './getListContents'
-import { getFolderContents } from './getFolderContents'
-import { getNextPage } from './getNextPage'
+} from '../types.js'
+import { success } from '../utils.js'
+import { getListContents } from './getListContents.js'
+import { getFolderContents } from './getFolderContents.js'
+import { getNextPage } from './getNextPage.js'
 
 async function* followPages<T>(
   first: Promise<PageResult<T>>,

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
-import { withRetry, isTransientFailure } from '../src/retry'
-import { failure, success } from '../src/utils'
-import type { Failure, Result } from '../src/types'
+import { withRetry, isTransientFailure } from '../src/retry.js'
+import { failure, success } from '../src/utils.js'
+import type { Failure, Result } from '../src/types.js'
 
 const f = (code: Failure['code'], status?: number): Failure => ({
   ...failure('x', code),

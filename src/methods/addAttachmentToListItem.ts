@@ -3,12 +3,12 @@ import type {
   AddAttachmentToListItemOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { post } from '../ntlm'
-import { encodePath, odataLiteral, safeParseServerUrl } from '../utils'
-import { toFailure } from '../errors'
-import { createConnectionContext, withDigest } from '../context'
+import { post } from '../ntlm/index.js'
+import { encodePath, odataLiteral, safeParseServerUrl } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { createConnectionContext, withDigest } from '../context.js'
 
 /**
  * Attaches a file to a list item. Returns the attachment's server-relative URL.

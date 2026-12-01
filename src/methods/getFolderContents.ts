@@ -4,12 +4,12 @@ import type {
   GetFolderContentsOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { get } from '../ntlm'
-import { encodePath, odataPath, safeParseResults } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+import { get } from '../ntlm/index.js'
+import { encodePath, odataPath, safeParseResults } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Lists the files directly inside a folder. Returns the OData `value` array.

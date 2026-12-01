@@ -3,18 +3,18 @@ import type {
   AddDocumentToLibraryOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
 import { Readable } from 'node:stream'
-import { post } from '../ntlm'
+import { post } from '../ntlm/index.js'
 import {
   encodePath,
   odataLiteral,
   odataPath,
   safeParseServerUrl,
-} from '../utils'
-import { toFailure } from '../errors'
-import { createConnectionContext, withDigest } from '../context'
+} from '../utils.js'
+import { toFailure } from '../errors.js'
+import { createConnectionContext, withDigest } from '../context.js'
 
 /**
  * Uploads a file (Buffer or Readable) to a document library folder,

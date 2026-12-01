@@ -4,18 +4,18 @@ import type {
   BatchResponse,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { request } from '../ntlm/request'
-import { encodePath, failure, success } from '../utils'
-import { SpRestError, toFailure } from '../errors'
-import { createConnectionContext, withDigest } from '../context'
+import { request } from '../ntlm/request.js'
+import { encodePath, failure, success } from '../utils.js'
+import { SpRestError, toFailure } from '../errors.js'
+import { createConnectionContext, withDigest } from '../context.js'
 import {
   buildBatchBody,
   newBoundary,
   parseBatchResponse,
   type ResolvedBatchRequest,
-} from '../batch'
+} from '../batch.js'
 
 /**
  * Sends several REST requests as one `/_api/$batch` call (SharePoint 2016+).

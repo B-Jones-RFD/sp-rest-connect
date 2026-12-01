@@ -3,12 +3,12 @@ import type {
   CheckFolderExistsInLibraryOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { get } from '../ntlm'
-import { encodePath, odataPath, safeParseFolderExists } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+import { get } from '../ntlm/index.js'
+import { encodePath, odataPath, safeParseFolderExists } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Checks whether a folder exists. A missing folder is a successful `false`.

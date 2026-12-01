@@ -8,7 +8,7 @@ import {
   ntHash,
   ntowfV2,
   parseType2Message,
-} from '../src/ntlm/messages'
+} from '../src/ntlm/messages.js'
 
 // MS-NLMP section 4.2 test values
 const USER = 'User'

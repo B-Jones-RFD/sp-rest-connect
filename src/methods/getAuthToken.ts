@@ -3,12 +3,12 @@ import type {
   RequestOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { auth } from '../ntlm'
-import { encodePath, safeParseAuthToken } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+import { auth } from '../ntlm/index.js'
+import { encodePath, safeParseAuthToken } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Runs the NTLM handshake and returns the Type 3 `Authorization` header value. Diagnostic only; this is NOT the request digest for writes (see `getFormDigestValue`).

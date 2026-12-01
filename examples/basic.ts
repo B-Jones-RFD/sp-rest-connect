@@ -2,8 +2,11 @@
  * Usage examples. Not part of the published package; type-checked by
  * `pnpm lint` so they stay in sync with the API.
  */
-import { createSiteConnection, getListContents } from '../src'
-import type { SiteConnectionOptions } from '../src'
+import {
+  createSiteConnection,
+  getListContents,
+} from '@b-jones-rfd/sp-rest-connect'
+import type { SiteConnectionOptions } from '@b-jones-rfd/sp-rest-connect'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'

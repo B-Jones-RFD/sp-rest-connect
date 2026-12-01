@@ -1,7 +1,7 @@
-import { request, authenticate, type NtlmRequestOptions } from './request'
-import { SpRestError } from '../errors'
+import { request, authenticate, type NtlmRequestOptions } from './request.js'
+import { SpRestError } from '../errors.js'
 
-export type { NtlmRequestOptions } from './request'
+export type { NtlmRequestOptions } from './request.js'
 export type GetOptions = NtlmRequestOptions
 export type PostOptions = NtlmRequestOptions
 export type AuthOptions = Omit<

@@ -4,7 +4,7 @@
  * SharePoint 2013 does not.
  */
 import { randomUUID } from 'node:crypto'
-import type { BatchRequest, BatchResponse } from './types'
+import type { BatchRequest, BatchResponse } from './types.js'
 
 const CRLF = '\r\n'
 const WRITE_METHODS = new Set(['POST', 'PATCH', 'MERGE', 'DELETE'])

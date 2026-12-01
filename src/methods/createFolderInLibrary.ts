@@ -3,12 +3,12 @@ import type {
   CreateFolderInLibraryOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { post } from '../ntlm'
-import { encodePath, safeParseServerUrl } from '../utils'
-import { toFailure } from '../errors'
-import { createConnectionContext, withDigest } from '../context'
+import { post } from '../ntlm/index.js'
+import { encodePath, safeParseServerUrl } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { createConnectionContext, withDigest } from '../context.js'
 
 /**
  * Creates a folder (parent must exist). Returns the new folder's server-relative URL.

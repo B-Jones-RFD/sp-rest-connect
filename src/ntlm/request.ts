@@ -20,7 +20,7 @@ import {
   extractNtlmToken,
   parseType2Message,
   type NtlmCredentials,
-} from './messages'
+} from './messages.js'
 
 export interface NtlmRequestOptions extends NtlmCredentials {
   url: string

@@ -4,12 +4,12 @@ import type {
   GetListItemOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { get } from '../ntlm'
-import { encodePath, odataLiteral, safeParseResult } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+import { get } from '../ntlm/index.js'
+import { encodePath, odataLiteral, safeParseResult } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Reads a single list item by ID.

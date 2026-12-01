@@ -4,12 +4,12 @@ import type {
   PageResult,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import os from 'os'
-import { get } from '../ntlm'
-import { failure, safeParseResults } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+import { get } from '../ntlm/index.js'
+import { failure, safeParseResults } from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Fetches the page that a previous result's `nextLink` points at. The link

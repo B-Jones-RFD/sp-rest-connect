@@ -3,13 +3,18 @@ import type {
   GetDocumentStreamFromLibraryOptions,
   SiteConnection,
   SiteConnectionOptions,
-} from '../types'
+} from '../types.js'
 import type { Readable } from 'node:stream'
 import os from 'os'
-import { get } from '../ntlm'
-import { encodePath, odataLiteral, odataPath, safeParseStream } from '../utils'
-import { toFailure } from '../errors'
-import { withRetry } from '../retry'
+import { get } from '../ntlm/index.js'
+import {
+  encodePath,
+  odataLiteral,
+  odataPath,
+  safeParseStream,
+} from '../utils.js'
+import { toFailure } from '../errors.js'
+import { withRetry } from '../retry.js'
 
 /**
  * Downloads a file as a `Readable` without buffering it.

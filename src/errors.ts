@@ -1,4 +1,4 @@
-import type { Failure, FailureCode, SharePointError } from './types'
+import type { Failure, FailureCode, SharePointError } from './types.js'
 
 /**
  * Thrown by the internal transport when SharePoint answers with a non-2xx

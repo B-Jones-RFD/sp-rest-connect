@@ -7,7 +7,7 @@ import type {
   PageResult,
   Result,
   Success,
-} from './types'
+} from './types.js'
 
 export function success<T>(data: T): Success<T> {
   return {

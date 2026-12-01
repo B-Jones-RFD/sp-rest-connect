@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import * as pkg from '../src'
+import * as pkg from '../src/index.js'
 
 describe('public API', () => {
   it('exports the connection factory and helpers, not the NTLM transport', () => {

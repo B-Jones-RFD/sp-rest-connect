@@ -8,15 +8,19 @@ import {
   createConnectionContext,
   addListItem,
   deleteListItem,
-} from '../src'
-import type { PageResult, SiteConnection, SiteConnectionOptions } from '../src'
-import { failure, success } from '../src/utils'
-import { formatError } from './test-utils'
+} from '../src/index.js'
+import type {
+  PageResult,
+  SiteConnection,
+  SiteConnectionOptions,
+} from '../src/index.js'
+import { failure, success } from '../src/utils.js'
+import { formatError } from './test-utils.js'
 import {
   startNtlmServer,
   type NtlmTestServer,
   type SeenRequest,
-} from './ntlm-server'
+} from './ntlm-server.js'
 
 const CREDS = {
   username: 'User',

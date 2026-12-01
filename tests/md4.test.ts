@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { md4 } from '../src/ntlm/md4'
+import { md4 } from '../src/ntlm/md4.js'
 
 const hex = (s: string) => md4(Buffer.from(s, 'utf8')).toString('hex')
 
