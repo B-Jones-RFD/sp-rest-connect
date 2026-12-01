@@ -3,7 +3,6 @@ import { formatError } from './test-utils.js'
 import {
   success,
   failure,
-  safeParseAuthToken,
   safeParseFormDigestValue,
   safeParseContextInfo,
   safeParseResults,
@@ -14,24 +13,6 @@ import {
   safeParseItemType,
   safeParseFolderExists,
 } from '../src/utils.js'
-
-describe('safeParseAuthToken', () => {
-  const fixture = 'NTLM testtokenvalue'
-
-  it('should pass with correct data', () => {
-    const res = fixture
-    const expected = success('NTLM testtokenvalue')
-    const parsed = safeParseAuthToken(res)
-    expect(parsed).toStrictEqual(expected)
-  })
-
-  it('should fail when token is incorrect type', () => {
-    const res = 1
-    const expected = failure('Incorrect token format')
-    const parsed = safeParseAuthToken(res)
-    expect(parsed).toStrictEqual(expected)
-  })
-})
 
 describe('safeParseFormDigestValue', () => {
   const fixture = {

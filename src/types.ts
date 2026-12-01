@@ -17,6 +17,8 @@ export type Success<T> = { success: true; data: T }
  *
  * - `HTTP`    — SharePoint answered with a non-2xx status other than 401/403. See `status` and `details`.
  * - `AUTH`    — 401 or 403: bad credentials, NTLM rejected, or an expired/missing request digest.
+ * - `PROTOCOL` — the server can't do NTLMv2: it offered no NTLM, sent a malformed challenge, offered only NTLMv1, or didn't ask for NTLM on a request that has a body (which is then never sent).
+ * - `INVALID_REQUEST` — the call was refused before anything was sent: a target on another origin or with user info, or a malformed per-call option.
  * - `TIMEOUT` — the socket was idle longer than `timeout`.
  * - `ABORTED` — the request was cancelled through `signal`.
  * - `NETWORK` — DNS, connection or TLS failure before a response arrived.
@@ -24,7 +26,15 @@ export type Success<T> = { success: true; data: T }
  * - `UNKNOWN` — anything else.
  */
 export type FailureCode =
-  'HTTP' | 'AUTH' | 'TIMEOUT' | 'ABORTED' | 'NETWORK' | 'PARSE' | 'UNKNOWN'
+  | 'HTTP'
+  | 'AUTH'
+  | 'PROTOCOL'
+  | 'INVALID_REQUEST'
+  | 'TIMEOUT'
+  | 'ABORTED'
+  | 'NETWORK'
+  | 'PARSE'
+  | 'UNKNOWN'
 
 /** The `error` object SharePoint returns in a failed response body, when present. */
 export type SharePointError = {
@@ -45,7 +55,7 @@ export type Failure = {
   success: false
   error: string
   code: FailureCode
-  /** HTTP status code, for `HTTP` and `AUTH` failures. */
+  /** HTTP status code, for `HTTP` and `AUTH` failures, and `PROTOCOL` failures that came with one. */
   status?: number
   /** Parsed SharePoint error body, when the response carried one. */
   details?: SharePointError
@@ -146,9 +156,13 @@ export type RetryOptions = {
  * supported: it does not accept NTLM authentication.
  */
 export type SiteConnectionOptions = {
-  /** Windows account name used for NTLM authentication, without the domain (e.g. `'jsmith'`). */
+  /**
+   * Windows account name used for NTLM authentication (e.g. `'jsmith'`).
+   * `DOMAIN\user` and `user@domain` are split into user and domain; an
+   * explicit `domain` wins over either.
+   */
   username: string
-  /** Password for `username`. Prefer reading this from the environment rather than hard-coding it. */
+  /** Password for `username`; must not be empty. Read it from the environment rather than hard-coding it. */
   password: string
   /** SharePoint host name, without protocol or path (e.g. `'sharepoint.contoso.local'`). */
   site: string
@@ -162,15 +176,16 @@ export type SiteConnectionOptions = {
   protocol?: 'https' | 'http'
   /**
    * NTLM (NetBIOS) domain of the account, e.g. `'CONTOSO'` — not a DNS name.
-   * Leave empty if the account is local to the server.
-   * @defaultValue `''`
+   * Leave it out for an account local to the server.
+   * @defaultValue the domain in `username`, else `''`
    */
   domain?: string
   /**
-   * Workstation name sent in the NTLM handshake. Rarely needs changing.
-   * @defaultValue `os.hostname()`
+   * Workstation name sent in the NTLM handshake. Empty sends none, so the
+   * client's host name is not disclosed.
+   * @defaultValue `''`
    */
-  hostname?: string
+  workstation?: string
   /**
    * Options for the per-request `http.Agent`/`https.Agent`, e.g. `ca` for an
    * internal certificate authority, `rejectUnauthorized`, `localAddress`, or
@@ -196,7 +211,8 @@ export interface RequestOptions {
    * Socket inactivity timeout in milliseconds: the request fails with code
    * `TIMEOUT` if no bytes arrive for this long. It is not a cap on total
    * duration; use `signal` with `AbortSignal.timeout()` for that.
-   * Omit for no timeout.
+   * Must be a positive integer.
+   * @defaultValue `30000`, per leg of the NTLM handshake
    */
   timeout?: number
   /**
@@ -565,18 +581,6 @@ export type SiteConnection = {
    */
   deleteListItem: Action<DeleteListItemOptions, string>
   /**
-   * Performs the NTLM handshake against the site and returns the resulting
-   * `Authorization` header value (NTLM Type 3 message).
-   *
-   * This is a low-level diagnostic: NTLM authenticates the TCP connection,
-   * not the request, so the value cannot be reused for later requests. Use it
-   * to verify credentials, not to obtain a `requestDigest` — that comes from
-   * {@link SiteConnection.getFormDigestValue}.
-   *
-   * @returns `data` is the `NTLM <base64>` header value.
-   */
-  getAuthToken: Action<RequestOptions, string>
-  /**
    * Downloads a file.
    *
    * `GET /_api/web/GetFolderByServerRelativeUrl('{serverRelativeUrl}/{folder}')/Files('{fileName}')/$value`
@@ -743,6 +747,21 @@ export type SiteConnection = {
    * @returns `data` is e.g. `'SP.Data.TasksListItem'`.
    */
   getListItemType: Action<GetListItemTypeOptions, string>
+  /**
+   * Proves the credentials work: one authenticated `GET` of the site URL,
+   * completing the NTLM handshake. Use it as a startup check.
+   *
+   * `GET {protocol}://{site}{serverRelativeUrl}/`
+   *
+   * @returns `data` is `undefined`. A wrong password is an `AUTH` failure; a
+   *   server that can't do NTLMv2 is a `PROTOCOL` failure. A server that
+   *   answers 2xx without asking for NTLM also succeeds, since nothing was
+   *   refused.
+   * @example
+   * const res = await connection.testConnection({ signal: AbortSignal.timeout(5000) })
+   * if (!res.success) throw new Error(res.error)
+   */
+  testConnection: Action<RequestOptions, void>
   /**
    * Partially updates a list item (OData MERGE with `If-Match: *`, so the
    * last write wins).

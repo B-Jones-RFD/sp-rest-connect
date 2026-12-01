@@ -15,8 +15,10 @@ export function validateSiteConnectionOptions(
     throw new TypeError(
       'SiteConnectionOptions.username must be a non-empty string'
     )
-  if (typeof password !== 'string')
-    throw new TypeError('SiteConnectionOptions.password must be a string')
+  if (typeof password !== 'string' || password.length === 0)
+    throw new TypeError(
+      'SiteConnectionOptions.password must be a non-empty string'
+    )
   if (typeof site !== 'string' || site.length === 0)
     throw new TypeError('SiteConnectionOptions.site must be a non-empty string')
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(site))
@@ -42,6 +44,17 @@ export function validateSiteConnectionOptions(
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(serverRelativeUrl))
     throw new TypeError(
       `SiteConnectionOptions.serverRelativeUrl must be a server-relative path, not a full URL (got '${serverRelativeUrl}')`
+    )
+  if (options.domain !== undefined && typeof options.domain !== 'string')
+    throw new TypeError(
+      `SiteConnectionOptions.domain must be a string (got ${String(options.domain)})`
+    )
+  if (
+    options.workstation !== undefined &&
+    typeof options.workstation !== 'string'
+  )
+    throw new TypeError(
+      `SiteConnectionOptions.workstation must be a string (got ${String(options.workstation)})`
     )
   if (protocol !== undefined && protocol !== 'http' && protocol !== 'https')
     throw new TypeError(
@@ -91,7 +104,6 @@ export const createSiteConnection: SiteConnectionFactory = (options) => {
       context
     ),
     deleteListItem: methods.deleteListItem(options, context),
-    getAuthToken: methods.getAuthToken(options),
     getFormDigestValue: methods.getFormDigestValue(options),
     getDocumentFromLibrary: methods.getDocumentFromLibrary(options),
     getDocumentStreamFromLibrary: methods.getDocumentStreamFromLibrary(options),
@@ -105,6 +117,7 @@ export const createSiteConnection: SiteConnectionFactory = (options) => {
     iterateListContents: methods.iterateListContents(options),
     getListItem: methods.getListItem(options),
     getListItemType: methods.getListItemType(options),
+    testConnection: methods.testConnection(options),
     updateListItem: methods.updateListItem(options, context),
   }
 }

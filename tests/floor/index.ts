@@ -16,7 +16,6 @@ import {
   deleteListItem,
   getAllFolderContents,
   getAllListContents,
-  getAuthToken,
   getDocumentFromLibrary,
   getDocumentStreamFromLibrary,
   getFolderContents,
@@ -32,6 +31,7 @@ import {
   parseSharePointError,
   queryListItems,
   SpRestError,
+  testConnection,
   updateListItem,
   validateSiteConnectionOptions,
 } from '@b-jones-rfd/sp-rest-connect'
@@ -164,7 +164,7 @@ export async function useEveryExport(
     requests: [{ method: 'GET', path: '_api/web' }],
   })
   await getFormDigestValue(options)({})
-  await getAuthToken(options)({})
+  await testConnection(options)({})
 
   const error = new SpRestError(404, '{}')
   const details: SharePointError | undefined = parseSharePointError(error.body)

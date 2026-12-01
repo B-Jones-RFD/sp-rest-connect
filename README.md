@@ -6,8 +6,8 @@
 
 # SharePoint REST Connect
 
-A small, dependency-free Node.js client for **on-premises SharePoint** REST
-services, with built-in NTLMv2 authentication. Read and write list items,
+A small Node.js client for **on-premises SharePoint** REST services, with
+NTLMv2 authentication. Read and write list items,
 upload and download documents, manage folders. Every call returns a typed
 `Result` instead of throwing.
 
@@ -15,20 +15,31 @@ I got tired of rewriting these for work projects.
 
 ## Requirements
 
-- **Node.js 20 or later.**
+- **Node.js 22.12 or later.** The package is ESM only; from 22.12, CommonJS
+  projects can `require()` it too.
+- **TypeScript (optional):** any release from the last two years.
 - **On-premises SharePoint** — 2013, 2016, 2019 or Subscription Edition — with
   NTLM authentication enabled. SharePoint Online is **not** supported; it does
   not accept NTLM.
-- Nothing else. There are no runtime dependencies: NTLM is implemented on top
-  of `node:http`/`node:https` and `node:crypto`.
+- One runtime dependency,
+  [`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake),
+  from the same author: it runs the NTLMv2 handshake and sends each request.
 
 ### Authentication
 
-Only **NTLMv2** is supported. SharePoint 2013 and later negotiate it by
-default. If a server does not send the target information NTLMv2 requires,
-requests fail with `NTLM server did not send target info` rather than silently
-downgrading to NTLMv1, which is insecure and unavailable in Node's OpenSSL 3
-build.
+Only **NTLMv2** is supported, through
+[`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake).
+SharePoint 2013 and later negotiate it by default. A server that can't do
+NTLMv2 (it offers no NTLM, or only NTLMv1) fails with code `PROTOCOL` rather
+than being downgraded to NTLMv1, which is insecure. Also not supported:
+Kerberos and SPNEGO `Negotiate`, servers that require a message integrity
+code (MIC), Extended Protection (channel binding) set to Required, and proxy
+authentication.
+
+Each call runs its own handshake. The first leg is sent without a body; the
+body goes only with the authenticated leg. If SharePoint answers the first
+leg without asking for NTLM, a request without a body takes that answer, and
+a request with a body fails with `PROTOCOL` without its body being sent.
 
 ## Installation
 
@@ -84,17 +95,17 @@ options and throws a `TypeError` for obvious mistakes (a protocol inside
 `site`, a `serverRelativeUrl` without a leading slash), so misconfiguration
 fails at startup rather than as an opaque 404 later.
 
-| Option              | Type                 | Required | Default         | Description                                                                                                   |
-| ------------------- | -------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------- |
-| `username`          | `string`             | Y        |                 | Windows account name, without the domain.                                                                     |
-| `password`          | `string`             | Y        |                 | Account password. Read it from the environment rather than hard-coding it.                                    |
-| `site`              | `string`             | Y        |                 | Host name only, e.g. `'sharepoint.contoso.local'`.                                                            |
-| `serverRelativeUrl` | `string`             | Y        |                 | Site (web) path, e.g. `'/sites/finance'`. All `folder` arguments are resolved relative to this.               |
-| `protocol`          | `'https' \| 'http'`  | N        | `'https'`       |                                                                                                               |
-| `domain`            | `string`             | N        | `''`            | NTLM (NetBIOS) domain, e.g. `'CONTOSO'`. Leave empty for a server-local account.                              |
-| `hostname`          | `string`             | N        | `os.hostname()` | Workstation name sent in the NTLM handshake. Rarely needs changing.                                           |
-| `agentOptions`      | `https.AgentOptions` | N        |                 | TLS / socket options for the HTTP agent. See [TLS and internal certificates](#tls-and-internal-certificates). |
-| `retry`             | `RetryOptions`       | N        |                 | Retry transient failures on read actions. See [Retrying transient failures](#retrying-transient-failures).    |
+| Option              | Type                 | Required | Default                    | Description                                                                                                      |
+| ------------------- | -------------------- | -------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `username`          | `string`             | Y        |                            | Windows account name. `DOMAIN\user` and `user@domain` are split into user and domain.                            |
+| `password`          | `string`             | Y        |                            | Account password; not empty. Read it from the environment rather than hard-coding it.                            |
+| `site`              | `string`             | Y        |                            | Host name only, e.g. `'sharepoint.contoso.local'`.                                                               |
+| `serverRelativeUrl` | `string`             | Y        |                            | Site (web) path, e.g. `'/sites/finance'`. All `folder` arguments are resolved relative to this.                  |
+| `protocol`          | `'https' \| 'http'`  | N        | `'https'`                  |                                                                                                                  |
+| `domain`            | `string`             | N        | from `username`, else `''` | NTLM (NetBIOS) domain, e.g. `'CONTOSO'`. Wins over a domain in `username`. Leave out for a server-local account. |
+| `workstation`       | `string`             | N        | `''`                       | Workstation name sent in the NTLM handshake. Empty sends none, so your host name is not disclosed.               |
+| `agentOptions`      | `https.AgentOptions` | N        |                            | TLS / socket options for the HTTP agent. See [TLS and internal certificates](#tls-and-internal-certificates).    |
+| `retry`             | `RetryOptions`       | N        |                            | Retry transient failures on read actions. See [Retrying transient failures](#retrying-transient-failures).       |
 
 ### Standalone actions
 
@@ -120,7 +131,7 @@ type Failure = {
   success: false
   error: string // "Error in getListContents: HTTP 404: List 'Tasks' does not exist"
   code: FailureCode
-  status?: number // HTTP status, for HTTP / AUTH failures
+  status?: number // HTTP status, for HTTP / AUTH failures (and PROTOCOL, when there was one)
   details?: { code?: string; message?: string } // SharePoint's own error, when it sent one
   retryAfterMs?: number // from a Retry-After header, when present
 }
@@ -129,15 +140,17 @@ type Failure = {
 Check `success` to narrow, then branch on `code` rather than on the message
 text:
 
-| `code`    | Meaning                                                                                 |
-| --------- | --------------------------------------------------------------------------------------- |
-| `HTTP`    | SharePoint answered with a non-2xx status (other than 401/403). See `status`/`details`. |
-| `AUTH`    | 401 or 403 — bad credentials, NTLM rejected, or a missing/expired request digest.       |
-| `TIMEOUT` | No bytes arrived for `timeout` ms.                                                      |
-| `ABORTED` | Cancelled through `signal`.                                                             |
-| `NETWORK` | DNS, connection or TLS failure before any response.                                     |
-| `PARSE`   | A 2xx response whose body was not in the expected shape.                                |
-| `UNKNOWN` | Anything else.                                                                          |
+| `code`            | Meaning                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `HTTP`            | SharePoint answered with a non-2xx status (other than 401/403). See `status`/`details`.                            |
+| `AUTH`            | 401 or 403 — bad credentials, NTLM rejected, or a missing/expired request digest.                                  |
+| `PROTOCOL`        | The server can't do NTLMv2, or answered a request that has a body without asking for NTLM (the body was not sent). |
+| `INVALID_REQUEST` | Refused before anything was sent: a target on another origin or with user info, or a malformed per-call option.    |
+| `TIMEOUT`         | No bytes arrived for `timeout` ms (30 s by default).                                                               |
+| `ABORTED`         | Cancelled through `signal`.                                                                                        |
+| `NETWORK`         | DNS, connection or TLS failure before any response.                                                                |
+| `PARSE`           | A 2xx response whose body was not in the expected shape.                                                           |
+| `UNKNOWN`         | Anything else.                                                                                                     |
 
 ```ts
 const res = await connection.addListItem({ listName, payload })
@@ -178,8 +191,8 @@ const add = addListItem(options, ctx)
 const remove = deleteListItem(options, ctx) // shares add's digest
 ```
 
-`getAuthToken()` is **not** this value — it returns the NTLM handshake header,
-which is connection-bound and only useful as a credentials check.
+To check credentials at startup, use `testConnection()`: one authenticated
+`GET` of the site URL.
 
 ### Creating and updating items
 
@@ -381,7 +394,8 @@ Every action accepts:
 
 - `timeout` — socket **inactivity** timeout in milliseconds. The request fails
   with code `TIMEOUT` when no bytes arrive for this long. It is not a cap on
-  total duration; a slow but steady download never times out. Omit for none.
+  total duration; a slow but steady download never times out. Must be a
+  positive integer; defaults to 30 000 ms for each leg of the handshake.
 - `signal` — an `AbortSignal`. Aborting yields a `Failure` with code
   `ABORTED`. For a hard deadline on the whole call, use
   `signal: AbortSignal.timeout(30_000)`.
@@ -464,10 +478,10 @@ list's display title.
 
 ### Authentication
 
-| Action                   | `data`                                                                       |
-| ------------------------ | ---------------------------------------------------------------------------- |
-| `getFormDigestValue({})` | `string` — a request digest, if you want to manage `requestDigest` yourself. |
-| `getAuthToken({})`       | `string` — NTLM Type 3 `Authorization` header. Diagnostic only; see above.   |
+| Action                   | `data`                                                                                              |
+| ------------------------ | --------------------------------------------------------------------------------------------------- |
+| `getFormDigestValue({})` | `string` — a request digest, if you want to manage `requestDigest` yourself.                        |
+| `testConnection({})`     | `undefined` — the credentials work. `AUTH` if they don't, `PROTOCOL` if the server can't do NTLMv2. |
 
 ### Errors
 
@@ -475,8 +489,32 @@ list's display title.
 what the internal transport throws on a non-2xx response before an action
 turns it into a `Failure`; the latter extracts `{ code, message }` from either
 OData error-body shape. The NTLM transport itself is not part of the public
-API. If you need a SharePoint endpoint this package does not wrap, please open
-an issue.
+API; it is [`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake).
+If you need a SharePoint endpoint this package does not wrap, please open an
+issue.
+
+## Migrating to 6.0
+
+- **ESM only, Node 22.12 or later.** Upgrade Node first. CommonJS projects can
+  still `require()` the package on 22.12 and later.
+- **`hostname` is now `workstation`, and defaults to `''`.** Rename the
+  option. Leave it out to send no workstation name (your host name was sent
+  before); set `workstation: os.hostname()` to keep the old behaviour.
+- **`getAuthToken` is gone.** Use `testConnection()` to check credentials.
+- **`username` may carry the domain.** `CORP\jsmith` and `jsmith@corp.local`
+  are split into user and domain; an explicit `domain` still wins.
+- **`password` must not be empty.** An empty one throws a `TypeError` when the
+  connection is created.
+- **Requests time out after 30 s of silence by default.** Pass a larger
+  `timeout` per call if you need one. A `timeout` of `0` or less is now an
+  `INVALID_REQUEST` failure rather than "no timeout".
+- **Two new `FailureCode` values:** `PROTOCOL` (the server can't do NTLMv2)
+  and `INVALID_REQUEST` (the call was refused before anything was sent). An
+  exhaustive `switch` on `code` needs both cases. Problems that were `UNKNOWN`
+  before, such as an NTLMv1-only server, are now `PROTOCOL`.
+- **A write that SharePoint doesn't challenge now fails.** Before, its body was
+  never sent and the unauthenticated answer was returned as if the write had
+  succeeded; now it is a `PROTOCOL` failure.
 
 ## Migrating to 5.0
 

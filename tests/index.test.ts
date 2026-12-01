@@ -24,7 +24,6 @@ describe('public API', () => {
       'createFolderInLibrary',
       'deleteDocumentFromLibrary',
       'deleteListItem',
-      'getAuthToken',
       'getDocumentFromLibrary',
       'getAllFolderContents',
       'getAllListContents',
@@ -37,6 +36,7 @@ describe('public API', () => {
       'queryListItems',
       'getListItem',
       'getListItemType',
+      'testConnection',
       'updateListItem',
     ] as const
     for (const name of factories) expect(typeof pkg[name]).toBe('function')

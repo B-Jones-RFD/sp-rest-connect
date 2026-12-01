@@ -4,8 +4,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { get } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import { encodePath, odataLiteral, safeParseItemType } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -17,30 +16,18 @@ import { withRetry } from '../retry.js'
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
  */
-export const getListItemType: ActionFactory<GetListItemTypeOptions, string> =
-  ({
-    username,
-    password,
-    site,
-    serverRelativeUrl,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  }) =>
-  async ({ listName, ...optional }) => {
+export const getListItemType: ActionFactory<GetListItemTypeOptions, string> = (
+  options
+) => {
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
+  return async ({ listName, ...optional }) => {
     const url = `${protocol}://${
       site + encodePath(serverRelativeUrl)
     }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')?$select=ListItemEntityTypeFullName`
 
     const config = {
       url,
-      username,
-      password,
-      workstation: hostname,
-      domain,
-      agentOptions,
       headers: {
         Accept: 'application/json; odata=nometadata',
       },
@@ -49,7 +36,7 @@ export const getListItemType: ActionFactory<GetListItemTypeOptions, string> =
 
     return withRetry(retry, optional.signal, async () => {
       try {
-        const res = await get(config)
+        const res = await transport.get(config)
         const results = safeParseItemType(res)
         return results
       } catch (error) {
@@ -57,3 +44,4 @@ export const getListItemType: ActionFactory<GetListItemTypeOptions, string> =
       }
     })
   }
+}

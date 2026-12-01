@@ -5,10 +5,9 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { request } from '../ntlm/request.js'
+import { createTransport } from '../transport.js'
 import { encodePath, failure, success } from '../utils.js'
-import { SpRestError, toFailure } from '../errors.js'
+import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
 import {
   buildBatchBody,
@@ -28,16 +27,8 @@ export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
   options,
   context = createConnectionContext(options)
 ) => {
-  const {
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    hostname = os.hostname(),
-  } = options
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https' } = options
   const origin = `${protocol}://${site}`
   const siteUrl = `${origin}${encodePath(serverRelativeUrl)}`
 
@@ -79,13 +70,8 @@ export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
         const boundary = newBoundary('batch')
         const body = buildBatchBody(resolved, boundary)
         try {
-          const res = await request('POST', {
+          const res = await transport.request('POST', {
             url: `${siteUrl}/_api/$batch`,
-            username,
-            password,
-            workstation: hostname,
-            domain,
-            agentOptions,
             headers: {
               Accept: 'application/json;odata=nometadata',
               'Content-Type': `multipart/mixed; boundary=${boundary}`,
@@ -95,9 +81,6 @@ export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
             body,
             ...optional,
           })
-          if (res.statusCode < 200 || res.statusCode > 299)
-            throw new SpRestError(res.statusCode, String(res.body), res.headers)
-
           const responses = parseBatchResponse(
             String(res.body),
             res.headers['content-type']

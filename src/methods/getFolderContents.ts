@@ -5,8 +5,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { get } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import { encodePath, odataPath, safeParseResults } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -18,19 +17,12 @@ import { withRetry } from '../retry.js'
  * {@link SiteConnectionOptions} to get a reusable action. See the
  * `SiteConnection` member for full parameter and return documentation.
  */
-export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> =
-  ({
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  }) =>
-  async <T = unknown>({
+export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> = (
+  options
+) => {
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
+  return async <T = unknown>({
     folder,
     params,
     ...optional
@@ -43,11 +35,6 @@ export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> =
 
     const config = {
       url,
-      username,
-      password,
-      workstation: hostname,
-      domain,
-      agentOptions,
       headers: {
         Accept: 'application/json; odata=nometadata',
       },
@@ -56,10 +43,11 @@ export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> =
 
     return withRetry(retry, optional.signal, async () => {
       try {
-        const res = await get(config)
+        const res = await transport.get(config)
         return safeParseResults(res) as PageResult<T>
       } catch (error) {
         return toFailure('getFolderContents', error)
       }
     })
   }
+}

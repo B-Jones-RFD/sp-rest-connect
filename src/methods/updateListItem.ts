@@ -4,8 +4,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { post } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import { encodePath, odataLiteral, success } from '../utils.js'
 import { toFailure } from '../errors.js'
 import {
@@ -27,16 +26,8 @@ export const updateListItem: ActionFactory<UpdateListItemOptions, string> = (
   options,
   context = createConnectionContext(options)
 ) => {
-  const {
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    hostname = os.hostname(),
-  } = options
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https' } = options
   return async ({ requestDigest, listName, spId, patch, ...optional }) => {
     const url = `${protocol}://${
       site + encodePath(serverRelativeUrl)
@@ -58,13 +49,8 @@ export const updateListItem: ActionFactory<UpdateListItemOptions, string> = (
       optional,
       async (digest) => {
         try {
-          await post({
+          await transport.post({
             url,
-            username,
-            password,
-            workstation: hostname,
-            domain,
-            agentOptions,
             headers: {
               Accept: 'application/json;odata=verbose',
               'Content-Type': 'application/json;odata=verbose',

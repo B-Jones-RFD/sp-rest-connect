@@ -52,12 +52,6 @@ export function encodePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/')
 }
 
-export function safeParseAuthToken(token: any): Result<string> {
-  return typeof token !== 'string'
-    ? failure('Incorrect token format')
-    : success(token)
-}
-
 /** Parsed `/_api/contextinfo` response. */
 export type ContextInfo = {
   digest: string

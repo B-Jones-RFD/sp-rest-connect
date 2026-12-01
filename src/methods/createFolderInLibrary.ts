@@ -4,8 +4,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { post } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import { encodePath, safeParseServerUrl } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -21,16 +20,8 @@ export const createFolderInLibrary: ActionFactory<
   CreateFolderInLibraryOptions,
   string
 > = (options, context = createConnectionContext(options)) => {
-  const {
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    hostname = os.hostname(),
-  } = options
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https' } = options
   return async ({ requestDigest, folder, ...optional }) => {
     const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/web/folders`
     const payload = JSON.stringify({
@@ -44,13 +35,8 @@ export const createFolderInLibrary: ActionFactory<
       optional,
       async (digest) => {
         try {
-          const res = await post({
+          const res = await transport.post({
             url,
-            username,
-            password,
-            workstation: hostname,
-            domain,
-            agentOptions,
             headers: {
               Accept: 'application/json;odata=verbose',
               'Content-Type': 'application/json',

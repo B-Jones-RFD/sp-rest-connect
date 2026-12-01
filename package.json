@@ -76,5 +76,8 @@
     "unrun": "^0.3.1",
     "vite": "^8.3.3",
     "vitest": "^5.0.3"
+  },
+  "dependencies": {
+    "@b-jones-rfd/ntlm-handshake": "^1.0.0"
   }
 }

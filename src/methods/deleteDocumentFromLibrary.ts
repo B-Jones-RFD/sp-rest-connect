@@ -4,8 +4,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { post } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import { encodePath, odataPath, success } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -21,16 +20,8 @@ export const deleteDocumentFromLibrary: ActionFactory<
   DeleteDocumentFromLibraryOptions,
   string
 > = (options, context = createConnectionContext(options)) => {
-  const {
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    hostname = os.hostname(),
-  } = options
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https' } = options
   return async ({ requestDigest, folder, fileName, ...optional }) => {
     const url = `${protocol}://${
       site + encodePath(serverRelativeUrl)
@@ -43,13 +34,8 @@ export const deleteDocumentFromLibrary: ActionFactory<
       optional,
       async (digest) => {
         try {
-          await post({
+          await transport.post({
             url,
-            username,
-            password,
-            workstation: hostname,
-            domain,
-            agentOptions,
             headers: {
               'X-RequestDigest': digest,
               'If-Match': '*',

@@ -5,8 +5,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { post } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import { encodePath, odataLiteral, safeParseResults } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -25,17 +24,8 @@ export const queryListItems: ItemsActionFactory<QueryListItemsOptions> = (
   options,
   context = createConnectionContext(options)
 ) => {
-  const {
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  } = options
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async <T = unknown>({
     requestDigest,
     listName,
@@ -68,13 +58,8 @@ export const queryListItems: ItemsActionFactory<QueryListItemsOptions> = (
         optional,
         async (digest) => {
           try {
-            const res = await post({
+            const res = await transport.post({
               url,
-              username,
-              password,
-              workstation: hostname,
-              domain,
-              agentOptions,
               headers: {
                 Accept: 'application/json;odata=nometadata',
                 'Content-Type': 'application/json;odata=verbose',

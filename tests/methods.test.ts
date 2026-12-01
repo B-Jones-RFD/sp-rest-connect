@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import http from 'node:http'
-import os from 'node:os'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import {
@@ -17,7 +16,9 @@ import type {
 import { failure, success } from '../src/utils.js'
 import { formatError } from './test-utils.js'
 import {
+  buildType2,
   startNtlmServer,
+  V2_FLAGS,
   type NtlmTestServer,
   type SeenRequest,
 } from './ntlm-server.js'
@@ -26,7 +27,7 @@ const CREDS = {
   username: 'User',
   password: 'Password',
   domain: 'Domain',
-  hostname: 'COMPUTER',
+  workstation: 'COMPUTER',
 }
 const SITE_PATH = '/sites/test'
 const DIGEST = 'digest-123'
@@ -40,9 +41,10 @@ afterEach(async () => {
 /** Start the NTLM test server and build a connection pointed at it. */
 async function connect(
   handler: Parameters<typeof startNtlmServer>[0],
-  overrides: Partial<SiteConnectionOptions> = {}
+  overrides: Partial<SiteConnectionOptions> = {},
+  serverOptions: Parameters<typeof startNtlmServer>[1] = {}
 ): Promise<{ sp: SiteConnection; server: NtlmTestServer }> {
-  server = await startNtlmServer(handler)
+  server = await startNtlmServer(handler, serverOptions)
   const sp = createSiteConnection({
     ...CREDS,
     protocol: 'http',
@@ -102,7 +104,6 @@ describe('createSiteConnection', () => {
       'deleteListItem',
       'getAllFolderContents',
       'getAllListContents',
-      'getAuthToken',
       'getDocumentFromLibrary',
       'getDocumentStreamFromLibrary',
       'getFolderContents',
@@ -114,6 +115,7 @@ describe('createSiteConnection', () => {
       'iterateFolderContents',
       'iterateListContents',
       'queryListItems',
+      'testConnection',
       'updateListItem',
     ])
     for (const fn of Object.values(sp)) expect(typeof fn).toBe('function')
@@ -128,15 +130,15 @@ describe('createSiteConnection', () => {
     expect(type3Field(leg, T3_WORKSTATION)).toBe('COMPUTER')
   })
 
-  it('defaults domain to empty and hostname to os.hostname()', async () => {
+  it('defaults domain and workstation to empty', async () => {
     const { sp, server } = await connect(json({ Id: 1 }), {
       domain: undefined,
-      hostname: undefined,
+      workstation: undefined,
     })
     await sp.getListItem({ listName: 'Tasks', spId: 1 })
     const leg = authenticatedLeg(server)
     expect(type3Field(leg, T3_DOMAIN)).toBe('')
-    expect(type3Field(leg, T3_WORKSTATION)).toBe(os.hostname())
+    expect(type3Field(leg, T3_WORKSTATION)).toBe('')
   })
 
   it('defaults protocol to https', async () => {
@@ -177,7 +179,7 @@ describe('shared behaviour', () => {
       success: false,
       code: 'TIMEOUT',
       error: expect.stringMatching(
-        /^Error in getListItem: .*timed out after 100ms/
+        /^Error in getListItem: No response within 100 ms/
       ),
     })
   })
@@ -334,39 +336,95 @@ describe('option validation', () => {
   })
 })
 
-describe('getAuthToken', () => {
-  it('returns the Type 3 header without completing a request', async () => {
-    const { sp, server } = await connect(json('unused'))
-    const result = await sp.getAuthToken({})
-    expect(result.success).toBe(true)
-    const token = (result as { data: string }).data
-    expect(token.startsWith('NTLM ')).toBe(true)
-    expect(Buffer.from(token.slice(5), 'base64').readUInt32LE(8)).toBe(3)
-    expect(server.requests.map((r) => r.ntlmType)).toEqual([1])
-    expect(server.requests[0].url).toBe(`${SITE_PATH}`)
+describe('testConnection', () => {
+  it('completes one authenticated GET of the site URL', async () => {
+    const { sp, server } = await connect(json('ok'))
+    const result = await sp.testConnection({})
+    expect(result).toStrictEqual(success(undefined))
+    expect(authenticatedLeg(server).method).toBe('GET')
+    expect(authenticatedLeg(server).url).toBe(`${SITE_PATH}/`)
   })
 
-  it('fails when the server does not challenge', async () => {
-    const plain = http.createServer((_req, res) => res.end('anonymous'))
-    await new Promise<void>((r) => plain.listen(0, '127.0.0.1', r))
-    const { port } = plain.address() as AddressInfo
-    try {
-      const sp = createSiteConnection({
+  it('reports rejected credentials as AUTH', async () => {
+    const { sp } = await connect(json('denied', 401))
+    const result = await sp.testConnection({})
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('AUTH')
+    expect((result as { error: string }).error).toMatch(
+      /^Error in testConnection: /
+    )
+  })
+})
+
+describe('NTLM handshake', () => {
+  it('splits a DOMAIN\\user username when no domain is given', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }), {
+      username: 'CORP\\Jane',
+      domain: undefined,
+    })
+    await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    const leg = authenticatedLeg(server)
+    expect(type3Field(leg, T3_USER)).toBe('Jane')
+    expect(type3Field(leg, T3_DOMAIN)).toBe('CORP')
+  })
+
+  it('takes an unchallenged answer to a request without a body', async () => {
+    const { sp } = await connect(json({ Id: 1 }), {}, { anonymous: true })
+    const result = await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    expect(result).toStrictEqual(success({ Id: 1 }))
+  })
+
+  it('fails a write with PROTOCOL, and never sends its body, when the first leg is not challenged', async () => {
+    const { sp, server } = await connect(
+      json({ Id: 1 }),
+      {},
+      { anonymous: true }
+    )
+    const result = await sp.addListItem({
+      listName: 'Tasks',
+      requestDigest: DIGEST,
+      payload: { __metadata: { type: 'SP.Data.TasksListItem' }, Title: 'A' },
+    })
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('PROTOCOL')
+    expect((result as { error: string }).error).toMatch(
+      /^Error in addListItem: /
+    )
+    for (const req of server.requests) expect(req.body.length).toBe(0)
+  })
+
+  it('reports a server that offers only NTLMv1 as PROTOCOL', async () => {
+    const { sp } = await connect(
+      json({ Id: 1 }),
+      {},
+      { type2: buildType2({ flags: V2_FLAGS }) }
+    )
+    const result = await sp.getListItem({ listName: 'Tasks', spId: 1 })
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('PROTOCOL')
+  })
+
+  it('refuses a per-call timeout of 0 as INVALID_REQUEST before sending anything', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    const result = await sp.getListItem({
+      listName: 'Tasks',
+      spId: 1,
+      timeout: 0,
+    })
+    expect(result.success).toBe(false)
+    expect((result as { code: string }).code).toBe('INVALID_REQUEST')
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('rejects an empty password at creation', () => {
+    expect(() =>
+      createSiteConnection({
         ...CREDS,
-        protocol: 'http',
-        site: `127.0.0.1:${port}`,
+        password: '',
+        site: 'sp.example.com',
         serverRelativeUrl: SITE_PATH,
       })
-      await expect(sp.getAuthToken({})).resolves.toStrictEqual(
-        failure(
-          'Error in getAuthToken: Server did not issue an NTLM challenge (HTTP 200)',
-          'UNKNOWN'
-        )
-      )
-    } finally {
-      plain.closeAllConnections()
-      await new Promise<void>((r) => plain.close(() => r()))
-    }
+    ).toThrow(TypeError)
   })
 })
 

@@ -4,9 +4,8 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
 import { Readable } from 'node:stream'
-import { post } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import {
   encodePath,
   odataLiteral,
@@ -28,16 +27,8 @@ export const addDocumentToLibrary: ActionFactory<
   AddDocumentToLibraryOptions,
   string
 > = (options, context = createConnectionContext(options)) => {
-  const {
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    hostname = os.hostname(),
-  } = options
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https' } = options
   return async ({
     requestDigest,
     folder,
@@ -60,13 +51,8 @@ export const addDocumentToLibrary: ActionFactory<
       optional,
       async (digest) => {
         try {
-          const res = await post({
+          const res = await transport.post({
             url,
-            username,
-            password,
-            workstation: hostname,
-            domain,
-            agentOptions,
             headers: {
               Accept: 'application/json;odata=verbose',
               'Content-Type': 'application/json;odata=verbose',

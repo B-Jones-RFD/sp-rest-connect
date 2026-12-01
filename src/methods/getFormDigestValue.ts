@@ -4,8 +4,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { post } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import {
   encodePath,
   safeParseContextInfo,
@@ -20,45 +19,33 @@ import { withRetry } from '../retry.js'
  * Used by the managed digest cache; `getFormDigestValue` is the public
  * string-only view.
  */
-export const getContextInfo: ActionFactory<RequestOptions, ContextInfo> =
-  ({
-    username,
-    password,
-    site,
-    serverRelativeUrl,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  }) =>
-  async (optional) => {
+export const getContextInfo: ActionFactory<RequestOptions, ContextInfo> = (
+  options
+) => {
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
+  return async (optional) => {
     const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/contextinfo`
 
     const config = {
       url,
-      username,
-      password,
-      workstation: hostname,
-      domain,
-      agentOptions,
       headers: {
         Accept: 'application/json;odata=verbose',
         'Content-Type': 'application/json;odata=verbose',
       },
-      body: '',
       ...optional,
     }
 
     return withRetry(retry, optional.signal, async () => {
       try {
-        const res = await post(config)
+        const res = await transport.post(config)
         return safeParseContextInfo(res)
       } catch (error) {
         return toFailure('getFormDigestValue', error)
       }
     })
   }
+}
 
 /**
  * Obtains the request digest a write action sends as `X-RequestDigest`. You

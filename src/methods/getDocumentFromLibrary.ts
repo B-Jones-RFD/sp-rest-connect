@@ -4,8 +4,7 @@ import type {
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
-import os from 'os'
-import { get } from '../ntlm/index.js'
+import { createTransport } from '../transport.js'
 import {
   encodePath,
   odataLiteral,
@@ -25,30 +24,16 @@ import { withRetry } from '../retry.js'
 export const getDocumentFromLibrary: ActionFactory<
   GetDocumentFromLibraryOptions,
   Buffer
-> =
-  ({
-    site,
-    serverRelativeUrl,
-    username,
-    password,
-    protocol = 'https',
-    domain = '',
-    agentOptions,
-    retry,
-    hostname = os.hostname(),
-  }) =>
-  async ({ folder, fileName, binary = true, ...optional }) => {
+> = (options) => {
+  const transport = createTransport(options)
+  const { site, serverRelativeUrl, protocol = 'https', retry } = options
+  return async ({ folder, fileName, binary = true, ...optional }) => {
     const url = `${protocol}://${
       site + encodePath(serverRelativeUrl)
     }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files('${odataLiteral(fileName)}')/$value`
 
     const config = {
       url,
-      username,
-      password,
-      workstation: hostname,
-      domain,
-      agentOptions,
       headers: {
         Accept: 'application/json; odata=verbose',
       },
@@ -58,7 +43,7 @@ export const getDocumentFromLibrary: ActionFactory<
 
     return withRetry(retry, optional.signal, async () => {
       try {
-        const res = await get(config)
+        const res = await transport.get(config)
         const document = safeParseDocument(res)
         return document
       } catch (error) {
@@ -66,3 +51,4 @@ export const getDocumentFromLibrary: ActionFactory<
       }
     })
   }
+}
