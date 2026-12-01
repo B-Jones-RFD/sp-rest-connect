@@ -6,6 +6,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, optionalParams, text } from './callOptions.js'
 import { encodePath, odataPath, safeParseResults } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -26,7 +27,9 @@ export const getFolderContents: PagedActionFactory<GetFolderContentsOptions> = (
     input: GetFolderContentsOptions
   ): Promise<PageResult<T>> => {
     try {
-      const { folder, params, ...optional } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const folder = text(given, 'folder')
+      const params = optionalParams(given)
       const baseUrl = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files`

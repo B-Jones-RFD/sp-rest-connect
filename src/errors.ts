@@ -1,5 +1,6 @@
 import type { Failure, FailureCode, SharePointError } from './types.js'
 import { TransportFailure } from './transport.js'
+import { InvalidRequestError } from './methods/callOptions.js'
 
 /**
  * A non-2xx SharePoint response: its status, body, parsed `details` and
@@ -94,6 +95,7 @@ const NETWORK_CODES = new Set([
 ])
 
 function classify(error: unknown): FailureCode {
+  if (error instanceof InvalidRequestError) return 'INVALID_REQUEST'
   if (error instanceof SpRestError) {
     return error.status === 401 || error.status === 403 ? 'AUTH' : 'HTTP'
   }

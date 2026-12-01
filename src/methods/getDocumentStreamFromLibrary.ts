@@ -6,6 +6,7 @@ import type {
 } from '../types.js'
 import type { Readable } from 'node:stream'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, text } from './callOptions.js'
 import {
   encodePath,
   odataLiteral,
@@ -30,7 +31,9 @@ export const getDocumentStreamFromLibrary: ActionFactory<
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async (input) => {
     try {
-      const { folder, fileName, ...optional } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const folder = text(given, 'folder')
+      const fileName = text(given, 'fileName')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files('${odataLiteral(fileName)}')/$value`

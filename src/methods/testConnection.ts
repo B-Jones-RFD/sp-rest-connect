@@ -5,6 +5,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport, TransportFailure } from '../transport.js'
+import { checkCallOptions } from './callOptions.js'
 import { success } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -25,7 +26,7 @@ export const testConnection: ActionFactory<RequestOptions, void> = (
   const { retry } = options
   return async (input) => {
     try {
-      const optional = (input ?? {}) as typeof input
+      const { request: optional } = checkCallOptions(input)
       return await withRetry(retry, optional.signal, async () => {
         try {
           const res = await transport.testConnection({

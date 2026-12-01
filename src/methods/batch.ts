@@ -1,11 +1,14 @@
 import type {
   ActionFactory,
+  BatchMethod,
+  BatchRequest,
   BatchOptions,
   BatchResponse,
   SiteConnection,
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, optionalDigest, refuse } from './callOptions.js'
 import { encodePath, failure, success } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -15,6 +18,45 @@ import {
   parseBatchResponse,
   type ResolvedBatchRequest,
 } from '../batch.js'
+
+const BATCH_METHODS: ReadonlySet<string> = new Set<BatchMethod>([
+  'GET',
+  'POST',
+  'PATCH',
+  'MERGE',
+  'DELETE',
+])
+
+/** Checks `requests` before anything is sent; a bad entry refuses the batch. */
+function batchRequests(given: Record<string, unknown>): BatchRequest[] {
+  const { requests } = given
+  if (!Array.isArray(requests)) refuse('requests', 'an array', requests)
+  requests.forEach((req: unknown, i) => {
+    const at = `requests[${i}]`
+    if (typeof req !== 'object' || req === null || Array.isArray(req))
+      refuse(at, 'an object', req)
+    const { method, path, headers, body } = req as Record<string, unknown>
+    if (typeof method !== 'string' || !BATCH_METHODS.has(method))
+      refuse(`${at}.method`, 'GET, POST, PATCH, MERGE or DELETE', method)
+    if (typeof path !== 'string' || path.length === 0)
+      refuse(`${at}.path`, 'a non-empty string', path)
+    if (
+      headers !== undefined &&
+      (typeof headers !== 'object' ||
+        headers === null ||
+        Array.isArray(headers) ||
+        Object.values(headers).some((v) => typeof v !== 'string'))
+    )
+      refuse(`${at}.headers`, 'an object of strings', headers)
+    if (
+      body !== undefined &&
+      typeof body !== 'string' &&
+      (typeof body !== 'object' || body === null || Array.isArray(body))
+    )
+      refuse(`${at}.body`, 'a string or a plain object', body)
+  })
+  return requests as BatchRequest[]
+}
 
 /**
  * Sends several REST requests as one `/_api/$batch` call (SharePoint 2016+).
@@ -34,8 +76,9 @@ export const batch: ActionFactory<BatchOptions, BatchResponse[]> = (
 
   return async (input) => {
     try {
-      const { requestDigest, requests, ...optional } = (input ??
-        {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const requests = batchRequests(given)
       if (requests.length === 0) return success([])
 
       const resolved: ResolvedBatchRequest[] = []

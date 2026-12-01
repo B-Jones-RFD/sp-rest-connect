@@ -7,6 +7,12 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import {
+  checkCallOptions,
+  fields,
+  optionalDigest,
+  text,
+} from './callOptions.js'
 import { encodePath, odataLiteral, safeParseCreatedItem } from '../utils.js'
 import { toFailure } from '../errors.js'
 import {
@@ -33,8 +39,10 @@ export const addListItem: AddListItemActionFactory = (
     input: AddListItemOptions
   ): Promise<Result<CreatedListItem<T>>> => {
     try {
-      const { requestDigest, listName, payload, ...optional } = (input ??
-        {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const listName = text(given, 'listName')
+      const payload = fields(given, 'payload')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items`

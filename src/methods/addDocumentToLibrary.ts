@@ -7,6 +7,13 @@ import type {
 import { Readable } from 'node:stream'
 import { createTransport } from '../transport.js'
 import {
+  checkCallOptions,
+  optionalDigest,
+  optionalLength,
+  refuse,
+  text,
+} from './callOptions.js'
+import {
   encodePath,
   odataLiteral,
   odataPath,
@@ -31,14 +38,14 @@ export const addDocumentToLibrary: ActionFactory<
   const { site, serverRelativeUrl, protocol = 'https' } = options
   return async (input) => {
     try {
-      const {
-        requestDigest,
-        folder,
-        fileName,
-        payload,
-        contentLength,
-        ...optional
-      } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const folder = text(given, 'folder')
+      const fileName = text(given, 'fileName')
+      const payload = given.payload
+      if (!Buffer.isBuffer(payload) && !(payload instanceof Readable))
+        refuse('payload', 'a Buffer or a Readable', payload)
+      const contentLength = optionalLength(given, 'contentLength')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files/add(url='${odataLiteral(fileName)}',overwrite=true)`

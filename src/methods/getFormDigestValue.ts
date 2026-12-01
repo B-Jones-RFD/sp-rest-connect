@@ -5,6 +5,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions } from './callOptions.js'
 import {
   encodePath,
   safeParseContextInfo,
@@ -26,7 +27,7 @@ export const getContextInfo: ActionFactory<RequestOptions, ContextInfo> = (
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async (input) => {
     try {
-      const optional = (input ?? {}) as typeof input
+      const { request: optional } = checkCallOptions(input)
       const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/contextinfo`
 
       const config = {

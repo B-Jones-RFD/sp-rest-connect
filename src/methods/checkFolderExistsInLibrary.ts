@@ -5,6 +5,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, text } from './callOptions.js'
 import { encodePath, odataPath, safeParseFolderExists } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -24,7 +25,8 @@ export const checkFolderExistsInLibrary: ActionFactory<
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async (input) => {
     try {
-      const { folder, ...optional } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const folder = text(given, 'folder')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Exists`

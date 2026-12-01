@@ -9,6 +9,7 @@ import type {
 } from '../types.js'
 import { success } from '../utils.js'
 import { toFailure } from '../errors.js'
+import { checkCallOptions, maxPages } from './callOptions.js'
 import { getListContents } from './getListContents.js'
 import { getFolderContents } from './getFolderContents.js'
 import { getNextPage } from './getNextPage.js'
@@ -56,13 +57,15 @@ export const iterateListContents = (
   ): AsyncGenerator<PageResult<T>, void, undefined> {
     let pages: AsyncGenerator<PageResult<T>, void, undefined>
     try {
-      const { maxPages = Infinity, ...query } = (input ??
-        {}) as GetAllListContentsOptions
+      const { given } = checkCallOptions(input)
+      const limit = maxPages(given)
+      const { maxPages: _m, ...query } =
+        given as unknown as GetAllListContentsOptions
       const { listName: _l, params: _p, ...request } = query
       pages = followPages<T>(
         getListContents(options)<T>(query),
         (nextLink) => getNextPage(options)<T>({ nextLink, ...request }),
-        maxPages
+        limit
       )
     } catch (error) {
       yield toFailure('iterateListContents', error)
@@ -101,13 +104,15 @@ export const iterateFolderContents = (
   ): AsyncGenerator<PageResult<T>, void, undefined> {
     let pages: AsyncGenerator<PageResult<T>, void, undefined>
     try {
-      const { maxPages = Infinity, ...query } = (input ??
-        {}) as GetAllFolderContentsOptions
+      const { given } = checkCallOptions(input)
+      const limit = maxPages(given)
+      const { maxPages: _m, ...query } =
+        given as unknown as GetAllFolderContentsOptions
       const { folder: _f, params: _p, ...request } = query
       pages = followPages<T>(
         getFolderContents(options)<T>(query),
         (nextLink) => getNextPage(options)<T>({ nextLink, ...request }),
-        maxPages
+        limit
       )
     } catch (error) {
       yield toFailure('iterateFolderContents', error)

@@ -6,6 +6,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, positiveInteger, text } from './callOptions.js'
 import { encodePath, odataLiteral, safeParseResult } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -24,7 +25,9 @@ export const getListItem: TypedActionFactory<GetListItemOptions> = (
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async <T = unknown>(input: GetListItemOptions): Promise<Result<T>> => {
     try {
-      const { listName, spId, ...optional } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const listName = text(given, 'listName')
+      const spId = positiveInteger(given, 'spId')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`

@@ -5,6 +5,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, optionalDigest, text } from './callOptions.js'
 import { encodePath, odataPath, success } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -24,8 +25,10 @@ export const deleteDocumentFromLibrary: ActionFactory<
   const { site, serverRelativeUrl, protocol = 'https' } = options
   return async (input) => {
     try {
-      const { requestDigest, folder, fileName, ...optional } = (input ??
-        {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const folder = text(given, 'folder')
+      const fileName = text(given, 'fileName')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/GetFileByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}/${fileName}`)}')`

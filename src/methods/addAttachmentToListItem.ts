@@ -5,6 +5,13 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import {
+  bytes,
+  checkCallOptions,
+  optionalDigest,
+  positiveInteger,
+  text,
+} from './callOptions.js'
 import { encodePath, odataLiteral, safeParseServerUrl } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -24,8 +31,12 @@ export const addAttachmentToListItem: ActionFactory<
   const { site, serverRelativeUrl, protocol = 'https' } = options
   return async (input) => {
     try {
-      const { requestDigest, listName, spId, fileName, payload, ...optional } =
-        (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const listName = text(given, 'listName')
+      const spId = positiveInteger(given, 'spId')
+      const fileName = text(given, 'fileName')
+      const payload = bytes(given, 'payload')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')/AttachmentFiles/add(FileName='${odataLiteral(fileName)}')`

@@ -1377,7 +1377,7 @@ describe('object payloads', () => {
         listName: 'Tasks',
         payload: bad as unknown as Record<string, unknown>,
       })
-      expect(result).toMatchObject({ success: false, code: 'UNKNOWN' })
+      expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
     }
     expect(server.requests).toHaveLength(0)
   })
@@ -1848,5 +1848,121 @@ describe('actions never throw or reject', () => {
     await expect(sp.getAllFolderContents(null as never)).resolves.toMatchObject(
       { success: false }
     )
+  })
+})
+
+describe('per-call options', () => {
+  const refused = (result: unknown, option: string) => {
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    expect((result as { error: string }).error).toMatch(
+      new RegExp(`^Error in \\w+: ${option.replace(/[[\]]/g, '\\$&')} must be `)
+    )
+  }
+
+  it('refuses a malformed timeout before sending anything', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    for (const timeout of [0, -5, 1.5, '100'])
+      refused(
+        await sp.getListItem({
+          listName: 'Tasks',
+          spId: 1,
+          timeout: timeout as number,
+        }),
+        'timeout'
+      )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses a signal that is not an AbortSignal', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    refused(
+      await sp.getListItem({
+        listName: 'Tasks',
+        spId: 1,
+        signal: { aborted: false } as AbortSignal,
+      }),
+      'signal'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses missing or malformed parameters', async () => {
+    const { sp, server } = await connect(json({ Id: 1 }))
+    refused(await sp.getListItem({ spId: 1 } as never), 'listName')
+    refused(await sp.getListItem({ listName: 'Tasks', spId: 0 }), 'spId')
+    refused(
+      await sp.addListItem({ listName: 'Tasks', payload: 'x' as never }),
+      'payload'
+    )
+    refused(
+      await sp.addDocumentToLibrary({
+        folder: 'Docs',
+        fileName: 'a.txt',
+        payload: 'x' as never,
+      }),
+      'payload'
+    )
+    refused(
+      await sp.getDocumentFromLibrary({
+        folder: 'Docs',
+        fileName: 'a.txt',
+        binary: 'yes' as never,
+      }),
+      'binary'
+    )
+    refused(
+      await sp.getListContents({
+        listName: 'Tasks',
+        params: '$top=5' as never,
+      }),
+      'params'
+    )
+    refused(
+      await sp.batch({
+        requests: [{ method: 'PUT', path: '_api/web' }] as never,
+      }),
+      'requests[0].method'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('refuses a maxPages that is not a positive integer', async () => {
+    const { sp, server } = await connect(json({ value: [] }))
+    refused(
+      await sp.getAllListContents({ listName: 'Tasks', maxPages: 0 }),
+      'maxPages'
+    )
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('treats null options as none', async () => {
+    const { sp } = await connect(
+      json({ d: { GetContextWebInformation: { FormDigestValue: 'fd' } } })
+    )
+    await expect(sp.getFormDigestValue(null as never)).resolves.toStrictEqual(
+      success('fd')
+    )
+  })
+
+  it('ignores options it does not know, so a call cannot be sent elsewhere', async () => {
+    const elsewhere = await startNtlmServer(json({ Id: 2 }))
+    try {
+      const { sp, server } = await connect(json({ Id: 1 }))
+      const result = await sp.getListItem({
+        listName: 'Tasks',
+        spId: 1,
+        url: `${elsewhere.url}/steal`,
+        username: 'Other',
+        headers: { Accept: 'text/plain' },
+      } as never)
+      expect(result).toStrictEqual(success({ Id: 1 }))
+      expect(elsewhere.requests).toHaveLength(0)
+      expect(authenticatedLeg(server).headers.accept).toBe(
+        'application/json; odata=nometadata'
+      )
+      expect(type3Field(authenticatedLeg(server), T3_USER)).toBe('User')
+    } finally {
+      await elsewhere.close()
+    }
   })
 })

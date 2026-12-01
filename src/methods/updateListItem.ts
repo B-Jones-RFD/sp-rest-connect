@@ -5,6 +5,13 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import {
+  checkCallOptions,
+  fields,
+  optionalDigest,
+  positiveInteger,
+  text,
+} from './callOptions.js'
 import { encodePath, odataLiteral, success } from '../utils.js'
 import { toFailure } from '../errors.js'
 import {
@@ -30,8 +37,11 @@ export const updateListItem: ActionFactory<UpdateListItemOptions, string> = (
   const { site, serverRelativeUrl, protocol = 'https' } = options
   return async (input) => {
     try {
-      const { requestDigest, listName, spId, patch, ...optional } = (input ??
-        {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const listName = text(given, 'listName')
+      const spId = positiveInteger(given, 'spId')
+      const patch = fields(given, 'patch')
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`

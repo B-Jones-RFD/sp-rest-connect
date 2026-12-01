@@ -5,6 +5,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, optionalFlag, text } from './callOptions.js'
 import {
   encodePath,
   odataLiteral,
@@ -29,12 +30,10 @@ export const getDocumentFromLibrary: ActionFactory<
   const { site, serverRelativeUrl, protocol = 'https', retry } = options
   return async (input) => {
     try {
-      const {
-        folder,
-        fileName,
-        binary = true,
-        ...optional
-      } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const folder = text(given, 'folder')
+      const fileName = text(given, 'fileName')
+      const binary = optionalFlag(given, 'binary') ?? true
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files('${odataLiteral(fileName)}')/$value`

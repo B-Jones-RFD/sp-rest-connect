@@ -145,7 +145,7 @@ export async function serialiseListItem(
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload))
     return failure(
       `Error in ${action}: payload must be a plain object`,
-      'UNKNOWN'
+      'INVALID_REQUEST'
     )
   if ('__metadata' in payload) return success(JSON.stringify(payload))
 

@@ -5,6 +5,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, optionalDigest, text } from './callOptions.js'
 import { encodePath, safeParseServerUrl } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
@@ -24,8 +25,9 @@ export const createFolderInLibrary: ActionFactory<
   const { site, serverRelativeUrl, protocol = 'https' } = options
   return async (input) => {
     try {
-      const { requestDigest, folder, ...optional } = (input ??
-        {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const folder = text(given, 'folder')
       const url = `${protocol}://${site + encodePath(serverRelativeUrl)}/_api/web/folders`
       const payload = JSON.stringify({
         ServerRelativeUrl: `${serverRelativeUrl}/${folder}`,

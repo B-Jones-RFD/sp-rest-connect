@@ -6,6 +6,13 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import {
+  checkCallOptions,
+  optionalDigest,
+  optionalParams,
+  optionalText,
+  text,
+} from './callOptions.js'
 import { encodePath, odataLiteral, safeParseResults } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -30,14 +37,12 @@ export const queryListItems: ItemsActionFactory<QueryListItemsOptions> = (
     input: QueryListItemsOptions
   ): Promise<Result<T[]>> => {
     try {
-      const {
-        requestDigest,
-        listName,
-        viewXml,
-        pagingInfo,
-        params,
-        ...optional
-      } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const requestDigest = optionalDigest(given)
+      const listName = text(given, 'listName')
+      const viewXml = text(given, 'viewXml')
+      const pagingInfo = optionalText(given, 'pagingInfo')
+      const params = optionalParams(given)
       const baseUrl = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/GetItems`

@@ -6,6 +6,7 @@ import type {
   SiteConnectionOptions,
 } from '../types.js'
 import { createTransport } from '../transport.js'
+import { checkCallOptions, text } from './callOptions.js'
 import { failure, safeParseResults } from '../utils.js'
 import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
@@ -26,7 +27,8 @@ export const getNextPage: PagedActionFactory<GetNextPageOptions> = (
     input: GetNextPageOptions
   ): Promise<PageResult<T>> => {
     try {
-      const { nextLink, ...optional } = (input ?? {}) as typeof input
+      const { request: optional, given } = checkCallOptions(input)
+      const nextLink = text(given, 'nextLink')
       let origin: string
       try {
         origin = new URL(`${protocol}://${site}`).origin
