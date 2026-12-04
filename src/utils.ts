@@ -42,6 +42,21 @@ export function inAction<R extends Result<unknown>>(
 }
 
 /**
+ * Puts a result under the action's name (`Error in <action>: …`), replacing
+ * the name of any action it came from. An action that composes others
+ * reports their failures as its own; {@link inAction} would keep the inner
+ * action's name.
+ */
+export function asAction<R extends Result<unknown>>(
+  action: string,
+  result: R
+): R {
+  if (result.success) return result
+  const message = result.error.replace(/^Error in \w+: /, '')
+  return { ...result, error: `Error in ${action}: ${message}` }
+}
+
+/**
  * Escapes a value for use inside an OData string literal (`'...'`) in a URL
  * path: apostrophes are doubled per OData and the result is percent-encoded.
  * `encodeURIComponent` leaves `'` and `()` intact, so the doubled apostrophes
@@ -189,6 +204,27 @@ export function safeParseFolderExists(res: any): Result<boolean> {
     return typeof exists === 'boolean'
       ? success(exists)
       : failure('Invalid Exists type returned')
+  } catch (error) {
+    return failure('Response is not valid JSON')
+  }
+}
+
+/**
+ * Parses a file's metadata cut to `$select=Name`: an object with a string
+ * `Name` means the file exists.
+ */
+export function safeParseFileExists(res: any): Result<boolean> {
+  if (typeof res !== 'string') return failure('Incorrect response format')
+  try {
+    const parsed = JSON.parse(res)
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      typeof parsed.Name !== 'string'
+    )
+      return failure('Name not in response')
+    return success(true)
   } catch (error) {
     return failure('Response is not valid JSON')
   }

@@ -259,16 +259,88 @@ mid-upload the write fails with code `AUTH` instead of being retried; call
 again. HTTP errors on a download are reported as a `Failure` before any
 stream is returned.
 
+### Uploading without overwriting
+
+By default `addDocumentToLibrary` replaces a file that already has the same
+name. Pass `overwrite: false` to write only when the name is free. The check
+and the write are one call, so a file someone else adds in between is never
+overwritten. SharePoint refuses the upload with HTTP 400, which arrives as an
+`HTTP` failure like any other bad request; `isFileExistsFailure` tells this
+refusal apart:
+
+```ts
+import { isFileExistsFailure } from '@b-jones-rfd/sp-rest-connect'
+
+const res = await connection.addDocumentToLibrary({
+  folder: 'Shared Documents/Reports',
+  fileName: 'q1.pdf',
+  payload,
+  overwrite: false,
+})
+if (!res.success && isFileExistsFailure(res)) {
+  // The name is taken; nothing was written.
+}
+```
+
+To ask without writing, `checkDocumentExistsInLibrary({ folder, fileName })`
+resolves to `true` or `false` without downloading the file.
+
+### Attachments
+
+`getListItem` takes `params`, so an item can be read together with its
+attachment list. `getAttachmentsFromListItem` lists them on their own, and
+`getAttachmentStreamFromListItem` downloads one as a `Readable`, like
+`getDocumentStreamFromLibrary`:
+
+```ts
+const list = await connection.getAttachmentsFromListItem<{ FileName: string }>({
+  listName: 'Tasks',
+  spId: 7,
+})
+if (list.success) {
+  for (const { FileName } of list.data) {
+    const res = await connection.getAttachmentStreamFromListItem({
+      listName: 'Tasks',
+      spId: 7,
+      fileName: FileName,
+    })
+    if (res.success) await pipeline(res.data, createWriteStream(FileName))
+  }
+}
+```
+
+SharePoint sends attachments, like library files, chunked as
+`application/octet-stream` with no length, so take the type from the file
+name. The attachment list carries `FileName` and `ServerRelativeUrl`, not
+sizes.
+
 ### Folders
 
 Every `folder` argument is relative to `serverRelativeUrl` and starts with the
 library name: `'Shared Documents'`, `'Shared Documents/Reports/2026'`.
 
+`createFolderInLibrary` needs the parent to exist.
+`ensureFolderInLibrary` creates every missing folder in a path from the top
+down, and succeeds when the whole path is already there:
+
+```ts
+const folder = await connection.ensureFolderInLibrary({
+  folder: 'Shared Documents/Reports/2026/Q1',
+})
+```
+
+The first segment is the library, which is never created: a missing library
+is SharePoint's error from creating the folder below it. A path needs at least
+one folder below the library, and no empty segments. Each level is checked
+before it is created; if another process creates the same level in between,
+the result is whatever SharePoint answers to that create.
+
 ### Typing results
 
 The reads that return items (`getListContents`, `getFolderContents`,
-`getListItem`, `queryListItems`, the next-page actions, and the `getAll*` and
-`iterate*` helpers) take a type parameter for the item shape. On its own it
+`getListItem`, `queryListItems`, `getAttachmentsFromListItem`, `getListInfo`,
+`getListFields`, the next-page actions, and the `getAll*` and `iterate*`
+helpers) take a type parameter for the item shape. On its own it
 is an assertion, not validation: SharePoint's JSON is not checked against it.
 
 ```ts
@@ -338,6 +410,7 @@ sent, so your credentials are never sent elsewhere.
 Set `retry` on the connection to retry **read** actions that fail with
 `NETWORK`, `TIMEOUT`, or HTTP 429/502/503/504. Writes are never retried
 automatically — a retried `addListItem` could create duplicates.
+`ensureFolderInLibrary` retries its existence checks but never its creates.
 
 ```ts
 const connection = createSiteConnection({
@@ -475,35 +548,41 @@ list's display title. The reads marked `<T>`, and `addListItem`, also accept
 
 ### Lists
 
-| Action                                                           | Required options    | `data`                                                                         |
-| ---------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------ |
-| `getListContents<T>({ listName, params? })`                      | —                   | `T[]` — one page; `nextLink` set when more remain. ≤ 100 items without `$top`. |
-| `getAllListContents<T>({ listName, params?, maxPages? })`        | —                   | `T[]` — every page concatenated.                                               |
-| `iterateListContents<T>({ listName, params?, maxPages? })`       | —                   | async iterator of `PageResult<T>`.                                             |
-| `getNextListContentsPage<T>({ nextLink })`                       | —                   | `T[]` — the linked page of a list; same-origin links only.                     |
-| `getNextPage<T>({ nextLink })`                                   | —                   | `T[]` — the linked page of a list or folder; same-origin links only.           |
-| `queryListItems<T>({ listName, viewXml, pagingInfo?, params? })` | —                   | `T[]` — CAML query results via `GetItems`.                                     |
-| `getListItem<T>({ listName, spId })`                             | —                   | `T` — the item object.                                                         |
-| `getListItemType({ listName })`                                  | —                   | `string` — e.g. `'SP.Data.InvoicesListItem'`.                                  |
-| `addListItem<T>({ listName, payload })`                          | `payload`: object   | `T & { Id: number }` — the created item.                                       |
-| `updateListItem({ listName, spId, patch })`                      | `patch`: object     | `string` — the serialised patch (SharePoint returns no body).                  |
-| `deleteListItem({ listName, spId })`                             | —                   | `''`                                                                           |
-| `addAttachmentToListItem({ listName, spId, fileName, payload })` | `payload`: `Buffer` | `string` — server-relative URL of the attachment.                              |
+| Action                                                           | Required options    | `data`                                                                                      |
+| ---------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------- |
+| `getListContents<T>({ listName, params? })`                      | —                   | `T[]` — one page; `nextLink` set when more remain. ≤ 100 items without `$top`.              |
+| `getAllListContents<T>({ listName, params?, maxPages? })`        | —                   | `T[]` — every page concatenated.                                                            |
+| `iterateListContents<T>({ listName, params?, maxPages? })`       | —                   | async iterator of `PageResult<T>`.                                                          |
+| `getNextListContentsPage<T>({ nextLink })`                       | —                   | `T[]` — the linked page of a list; same-origin links only.                                  |
+| `getNextPage<T>({ nextLink })`                                   | —                   | `T[]` — the linked page of a list or folder; same-origin links only.                        |
+| `queryListItems<T>({ listName, viewXml, pagingInfo?, params? })` | —                   | `T[]` — CAML query results via `GetItems`.                                                  |
+| `getListItem<T>({ listName, spId, params? })`                    | —                   | `T` — the item object; `$expand=AttachmentFiles` adds its attachments.                      |
+| `getListItemType({ listName })`                                  | —                   | `string` — e.g. `'SP.Data.InvoicesListItem'`.                                               |
+| `getListInfo<T>({ listName, params? })`                          | —                   | `T` — the list's properties, e.g. `RootFolder/ServerRelativeUrl` with `$expand=RootFolder`. |
+| `getListFields<T>({ listName, params? })`                        | —                   | `T[]` — the list's fields (`InternalName`, `TypeAsString`, …).                              |
+| `addListItem<T>({ listName, payload })`                          | `payload`: object   | `T & { Id: number }` — the created item.                                                    |
+| `updateListItem({ listName, spId, patch })`                      | `patch`: object     | `string` — the serialised patch (SharePoint returns no body).                               |
+| `deleteListItem({ listName, spId })`                             | —                   | `''`                                                                                        |
+| `addAttachmentToListItem({ listName, spId, fileName, payload })` | `payload`: `Buffer` | `string` — server-relative URL of the attachment.                                           |
+| `getAttachmentsFromListItem<T>({ listName, spId, params? })`     | —                   | `T[]` — the item's attachments (`FileName`, `ServerRelativeUrl`); `[]` when it has none.    |
+| `getAttachmentStreamFromListItem({ listName, spId, fileName })`  | —                   | `Readable` — attachment contents, unbuffered.                                               |
 
 ### Document libraries
 
-| Action                                                                | Required options                | `data`                                                                                    |
-| --------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------- |
-| `getFolderContents<T>({ folder, params? })`                           | —                               | `T[]` — one page of `SP.File` objects (`Name`, `Length`, …); `nextLink` when more remain. |
-| `getAllFolderContents<T>({ folder, params?, maxPages? })`             | —                               | `T[]` — every page concatenated.                                                          |
-| `iterateFolderContents<T>({ folder, params?, maxPages? })`            | —                               | async iterator of `PageResult<T>`.                                                        |
-| `getNextFolderContentsPage<T>({ nextLink })`                          | —                               | `T[]` — the linked page of a folder; same-origin links only.                              |
-| `getDocumentFromLibrary({ folder, fileName })`                        | —                               | `Buffer` — file contents.                                                                 |
-| `getDocumentStreamFromLibrary({ folder, fileName })`                  | —                               | `Readable` — file contents, unbuffered.                                                   |
-| `checkFolderExistsInLibrary({ folder })`                              | —                               | `boolean` — a missing folder is a successful `false`.                                     |
-| `createFolderInLibrary({ folder })`                                   | parent must exist               | `string` — server-relative URL of the new folder.                                         |
-| `addDocumentToLibrary({ folder, fileName, payload, contentLength? })` | `payload`: `Buffer \| Readable` | `string` — server-relative URL; overwrites existing files.                                |
-| `deleteDocumentFromLibrary({ folder, fileName })`                     | —                               | `string` — the deleted `fileName`.                                                        |
+| Action                                                                            | Required options                | `data`                                                                                                          |
+| --------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `getFolderContents<T>({ folder, params? })`                                       | —                               | `T[]` — one page of `SP.File` objects (`Name`, `Length`, …); `nextLink` when more remain.                       |
+| `getAllFolderContents<T>({ folder, params?, maxPages? })`                         | —                               | `T[]` — every page concatenated.                                                                                |
+| `iterateFolderContents<T>({ folder, params?, maxPages? })`                        | —                               | async iterator of `PageResult<T>`.                                                                              |
+| `getNextFolderContentsPage<T>({ nextLink })`                                      | —                               | `T[]` — the linked page of a folder; same-origin links only.                                                    |
+| `getDocumentFromLibrary({ folder, fileName })`                                    | —                               | `Buffer` — file contents.                                                                                       |
+| `getDocumentStreamFromLibrary({ folder, fileName })`                              | —                               | `Readable` — file contents, unbuffered.                                                                         |
+| `checkFolderExistsInLibrary({ folder })`                                          | —                               | `boolean` — a missing folder is a successful `false`.                                                           |
+| `checkDocumentExistsInLibrary({ folder, fileName })`                              | —                               | `boolean` — a missing file is a successful `false`; the file is not downloaded.                                 |
+| `createFolderInLibrary({ folder })`                                               | parent must exist               | `string` — server-relative URL of the new folder.                                                               |
+| `ensureFolderInLibrary({ folder })`                                               | library must exist              | `string` — server-relative URL of the folder; missing folders below the library are created.                    |
+| `addDocumentToLibrary({ folder, fileName, payload, contentLength?, overwrite? })` | `payload`: `Buffer \| Readable` | `string` — server-relative URL. Replaces an existing file unless `overwrite: false`; see `isFileExistsFailure`. |
+| `deleteDocumentFromLibrary({ folder, fileName })`                                 | —                               | `string` — the deleted `fileName`.                                                                              |
 
 ### Batching
 
@@ -523,10 +602,17 @@ list's display title. The reads marked `<T>`, and `addListItem`, also accept
 `SpRestError` and `parseSharePointError(body)` are exported. The former is
 what the internal transport throws on a non-2xx response before an action
 turns it into a `Failure`; the latter extracts `{ code, message }` from either
-OData error-body shape. The NTLM transport itself is not part of the public
-API; it is [`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake).
-If you need a SharePoint endpoint this package does not wrap, please open an
-issue.
+OData error-body shape.
+
+`isFileExistsFailure(failure)` is `true` when SharePoint refused an
+`overwrite: false` upload because the file exists (an `HTTP` 400 whose
+`details.code` starts `-2130575338`), and `false` for any other failure. See
+[Uploading without overwriting](#uploading-without-overwriting).
+
+The NTLM transport itself is not part of the public API; it is
+[`@b-jones-rfd/ntlm-handshake`](https://github.com/B-Jones-RFD/ntlm-handshake).
+For a SharePoint endpoint this package does not wrap, send the request through
+`@b-jones-rfd/ntlm-handshake` directly, or open an issue asking for it.
 
 ## Migrating to 6.0
 

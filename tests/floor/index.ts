@@ -8,24 +8,31 @@ import {
   addDocumentToLibrary,
   addListItem,
   batch,
+  checkDocumentExistsInLibrary,
   checkFolderExistsInLibrary,
   createConnectionContext,
   createFolderInLibrary,
   createSiteConnection,
   deleteDocumentFromLibrary,
   deleteListItem,
+  ensureFolderInLibrary,
   getAllFolderContents,
   getAllListContents,
+  getAttachmentsFromListItem,
+  getAttachmentStreamFromListItem,
   getDocumentFromLibrary,
   getDocumentStreamFromLibrary,
   getFolderContents,
   getFormDigestValue,
   getListContents,
+  getListFields,
+  getListInfo,
   getListItem,
   getListItemType,
   getNextPage,
   getNextFolderContentsPage,
   getNextListContentsPage,
+  isFileExistsFailure,
   isTransientFailure,
   iterateFolderContents,
   iterateListContents,
@@ -50,6 +57,7 @@ import type {
   BatchOptions,
   BatchRequest,
   BatchResponse,
+  CheckDocumentExistsInLibraryOptions,
   CheckFolderExistsInLibraryOptions,
   ConnectionContext,
   CreatedListItem,
@@ -57,15 +65,20 @@ import type {
   DeleteDocumentFromLibraryOptions,
   DeleteListItemOptions,
   DigestCache,
+  EnsureFolderInLibraryOptions,
   EntityTypeCache,
   Failure,
   FailureCode,
   GetAllFolderContentsOptions,
   GetAllListContentsOptions,
+  GetAttachmentsFromListItemOptions,
+  GetAttachmentStreamFromListItemOptions,
   GetDocumentFromLibraryOptions,
   GetDocumentStreamFromLibraryOptions,
   GetFolderContentsOptions,
   GetListContentsOptions,
+  GetListFieldsOptions,
+  GetListInfoOptions,
   GetListItemOptions,
   GetListItemTypeOptions,
   GetNextPageOptions,
@@ -92,8 +105,12 @@ import type {
   TypedActionFactory,
   UpdateListItemOptions,
 } from '@b-jones-rfd/sp-rest-connect'
+import type { Readable } from 'node:stream'
 
 type Item = { Id: number; Title: string }
+type Field = { InternalName: string; TypeAsString: string }
+type Info = { RootFolder: { ServerRelativeUrl: string } }
+type Attachment = { FileName: string; ServerRelativeUrl: string }
 
 /** Never called: it exists so each value export is type-checked in use. */
 export async function useEveryExport(
@@ -136,6 +153,26 @@ export async function useEveryExport(
   await getNextFolderContentsPage(options, context)({ nextLink: '_api/web' })
   await queryListItems(options)<Item>({ listName: 'Tasks', viewXml: '<View/>' })
   await getListItem(options)<Item>({ listName: 'Tasks', spId: 1 })
+  await getListItem(options)({
+    listName: 'Tasks',
+    spId: 1,
+    params: new URLSearchParams({ $expand: 'AttachmentFiles' }),
+  })
+  const attachments: Result<Attachment[]> = await getAttachmentsFromListItem(
+    options
+  )<Attachment>({ listName: 'Tasks', spId: 1 })
+  const attachment: Result<Readable> = await getAttachmentStreamFromListItem(
+    options
+  )({ listName: 'Tasks', spId: 1, fileName: 'a.txt' })
+  const fields: Result<Field[]> = await getListFields(options)<Field>({
+    listName: 'Tasks',
+    params: new URLSearchParams({ $select: 'InternalName,TypeAsString' }),
+  })
+  const info: Result<Info> = await getListInfo(options)<Info>({
+    listName: 'Tasks',
+    params: new URLSearchParams({ $expand: 'RootFolder' }),
+  })
+  void [attachments, attachment, fields, info]
   const parsed: Result<Item> = await getListItem(options)({
     listName: 'Tasks',
     spId: 1,
@@ -168,12 +205,31 @@ export async function useEveryExport(
     fileName: 'a.txt',
   })
   await checkFolderExistsInLibrary(options)({ folder: 'Shared Documents' })
+  const exists: Result<boolean> = await checkDocumentExistsInLibrary(options)({
+    folder: 'Shared Documents',
+    fileName: 'a.txt',
+  })
+  const ensured: Result<string> = await ensureFolderInLibrary(
+    options,
+    context
+  )({ folder: 'Shared Documents/2026/Q1' })
+  void [exists, ensured]
   await createFolderInLibrary(options)({ folder: 'Shared Documents/New' })
   await addDocumentToLibrary(options)({
     folder: 'Shared Documents',
     fileName: 'a.txt',
     payload: Buffer.from('a'),
   })
+  const upload = await addDocumentToLibrary(options)({
+    folder: 'Shared Documents',
+    fileName: 'a.txt',
+    payload: Buffer.from('a'),
+    overwrite: false,
+  })
+  if (!upload.success) {
+    const taken: boolean = isFileExistsFailure(upload)
+    void taken
+  }
   await deleteDocumentFromLibrary(options)({
     folder: 'Shared Documents',
     fileName: 'a.txt',
@@ -210,6 +266,7 @@ export type EveryType = [
   BatchOptions,
   BatchRequest,
   BatchResponse,
+  CheckDocumentExistsInLibraryOptions,
   CheckFolderExistsInLibraryOptions,
   ConnectionContext,
   CreatedListItem<Item>,
@@ -217,15 +274,20 @@ export type EveryType = [
   DeleteDocumentFromLibraryOptions,
   DeleteListItemOptions,
   DigestCache,
+  EnsureFolderInLibraryOptions,
   EntityTypeCache,
   Failure,
   FailureCode,
   GetAllFolderContentsOptions,
   GetAllListContentsOptions,
+  GetAttachmentsFromListItemOptions,
+  GetAttachmentStreamFromListItemOptions,
   GetDocumentFromLibraryOptions,
   GetDocumentStreamFromLibraryOptions,
   GetFolderContentsOptions,
   GetListContentsOptions,
+  GetListFieldsOptions,
+  GetListInfoOptions,
   GetListItemOptions,
   GetListItemTypeOptions,
   GetNextPageOptions,

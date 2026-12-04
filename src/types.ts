@@ -287,8 +287,19 @@ export type AddDocumentToLibraryOptions = AuthenticatedRequestOptions & {
    * library name (e.g. `'Shared Documents/Reports'`).
    */
   folder: string
-  /** File name, including extension. An existing file with the same name is overwritten. */
+  /**
+   * File name, including extension. An existing file with the same name is
+   * overwritten unless `overwrite` is `false`.
+   */
   fileName: string
+  /**
+   * Replace a file that already has this name. With `false`, SharePoint
+   * refuses the upload with HTTP 400 when the name is taken; test the failure
+   * with {@link isFileExistsFailure}. The check and the write are one call, so
+   * a file added by someone else in between is never overwritten.
+   * @defaultValue `true`
+   */
+  overwrite?: boolean
   /**
    * File contents. A `Readable` (e.g. `fs.createReadStream(path)`) is piped
    * to SharePoint without buffering it in memory. A stream can only be sent
@@ -318,6 +329,14 @@ export interface CheckFolderExistsInLibraryOptions extends RequestOptions {
   folder: string
 }
 
+/** Options for {@link SiteConnection.checkDocumentExistsInLibrary}. */
+export interface CheckDocumentExistsInLibraryOptions extends RequestOptions {
+  /** Folder containing the file, relative to `serverRelativeUrl` (e.g. `'Shared Documents/Reports'`). */
+  folder: string
+  /** File name, including extension. */
+  fileName: string
+}
+
 /** Options for {@link SiteConnection.createFolderInLibrary}. */
 export type CreateFolderInLibraryOptions = AuthenticatedRequestOptions & {
   /**
@@ -341,6 +360,37 @@ export type DeleteListItemOptions = AuthenticatedRequestOptions & {
   listName: string
   /** Integer `ID` of the list item. */
   spId: number
+}
+
+/** Options for {@link SiteConnection.ensureFolderInLibrary}. */
+export type EnsureFolderInLibraryOptions = AuthenticatedRequestOptions & {
+  /**
+   * Folder path relative to `serverRelativeUrl`, starting with the library
+   * name (e.g. `'Shared Documents/Reports/2026/Q1'`). The library must exist;
+   * every folder below it that is missing is created. Needs at least one
+   * folder below the library, and no empty segments.
+   */
+  folder: string
+}
+
+/** Options for {@link SiteConnection.getAttachmentsFromListItem}. */
+export interface GetAttachmentsFromListItemOptions extends RequestOptions {
+  /** List display title, as shown in the SharePoint UI (not the URL segment). */
+  listName: string
+  /** Integer `ID` of the list item. */
+  spId: number
+  /** OData query options, e.g. `new URLSearchParams({ $select: 'FileName,ServerRelativeUrl' })`. */
+  params?: URLSearchParams
+}
+
+/** Options for {@link SiteConnection.getAttachmentStreamFromListItem}. */
+export interface GetAttachmentStreamFromListItemOptions extends RequestOptions {
+  /** List display title, as shown in the SharePoint UI (not the URL segment). */
+  listName: string
+  /** Integer `ID` of the list item. */
+  spId: number
+  /** Attachment file name, including extension. */
+  fileName: string
 }
 
 /** Options for {@link SiteConnection.getDocumentFromLibrary}. */
@@ -371,6 +421,28 @@ export interface GetFolderContentsOptions extends RequestOptions {
   /** Folder path relative to `serverRelativeUrl` (e.g. `'Shared Documents'`). */
   folder: string
   /** OData query options, e.g. `new URLSearchParams({ $select: 'Name,Length', $top: '500' })`. */
+  params?: URLSearchParams
+}
+
+/** Options for {@link SiteConnection.getListFields}. */
+export interface GetListFieldsOptions extends RequestOptions {
+  /** List display title, as shown in the SharePoint UI (not the URL segment). */
+  listName: string
+  /**
+   * OData query options, e.g.
+   * `new URLSearchParams({ $select: 'InternalName,TypeAsString', $filter: 'Hidden eq false' })`.
+   */
+  params?: URLSearchParams
+}
+
+/** Options for {@link SiteConnection.getListInfo}. */
+export interface GetListInfoOptions extends RequestOptions {
+  /** List display title, as shown in the SharePoint UI (not the URL segment). */
+  listName: string
+  /**
+   * OData query options, e.g.
+   * `new URLSearchParams({ $select: 'Title,RootFolder/ServerRelativeUrl', $expand: 'RootFolder' })`.
+   */
   params?: URLSearchParams
 }
 
@@ -482,6 +554,11 @@ export interface GetListItemOptions extends RequestOptions {
   listName: string
   /** Integer `ID` of the list item. */
   spId: number
+  /**
+   * OData query options, e.g.
+   * `new URLSearchParams({ $select: 'Id,Title,AttachmentFiles', $expand: 'AttachmentFiles' })`.
+   */
+  params?: URLSearchParams
 }
 
 /** Options for {@link SiteConnection.getListItemType}. */
@@ -571,10 +648,13 @@ export type SiteConnection = {
    */
   addAttachmentToListItem: Action<AddAttachmentToListItemOptions, string>
   /**
-   * Uploads a file to a document library folder, overwriting any existing
-   * file with the same name. `payload` may be a `Buffer` or a `Readable`.
+   * Uploads a file to a document library folder. `payload` may be a `Buffer`
+   * or a `Readable`. An existing file with the same name is overwritten
+   * unless `overwrite` is `false`; then SharePoint refuses the upload with an
+   * `HTTP` 400 failure that {@link isFileExistsFailure} recognises, and the
+   * existing file is left alone.
    *
-   * `POST /_api/web/GetFolderByServerRelativeUrl('{serverRelativeUrl}/{folder}')/Files/add(url='{fileName}',overwrite=true)`
+   * `POST /_api/web/GetFolderByServerRelativeUrl('{serverRelativeUrl}/{folder}')/Files/add(url='{fileName}',overwrite={overwrite})`
    *
    * @returns `data` is the server-relative URL of the uploaded file.
    */
@@ -604,6 +684,21 @@ export type SiteConnection = {
    */
   checkFolderExistsInLibrary: Action<CheckFolderExistsInLibraryOptions, boolean>
   /**
+   * Checks whether a file exists, without downloading it.
+   *
+   * `GET /_api/web/GetFileByServerRelativeUrl('{serverRelativeUrl}/{folder}/{fileName}')?$select=Name`
+   *
+   * @returns `data` is `true` or `false`. A missing file (HTTP 404) is a
+   *   successful `false`, not a `Failure`; any other error stays a `Failure`.
+   * @example
+   * const res = await connection.checkDocumentExistsInLibrary({ folder: 'Shared Documents/Reports', fileName: 'q1.pdf' })
+   * if (res.success && !res.data) console.log('not uploaded yet')
+   */
+  checkDocumentExistsInLibrary: Action<
+    CheckDocumentExistsInLibraryOptions,
+    boolean
+  >
+  /**
    * Creates a folder. The parent folder must already exist.
    *
    * `POST /_api/web/folders`
@@ -611,6 +706,28 @@ export type SiteConnection = {
    * @returns `data` is the server-relative URL of the new folder.
    */
   createFolderInLibrary: Action<CreateFolderInLibraryOptions, string>
+  /**
+   * Makes sure a folder path exists, creating each missing folder below the
+   * library from the top down. The library itself (the first segment of
+   * `folder`) is never created, and must exist.
+   *
+   * `GET /_api/web/GetFolderByServerRelativeUrl('{serverRelativeUrl}/{level}')/Exists`
+   * for each level down to the first missing one, then
+   * `POST /_api/web/folders` for that level and each below it.
+   *
+   * The checks are reads and follow `retry`; the creates are writes and are
+   * never retried. If another process creates a level between its check and
+   * its create, the result is whatever SharePoint answers to that create.
+   *
+   * @returns `data` is the folder's server-relative URL: as SharePoint gave
+   *   it for the last folder created, or `{serverRelativeUrl}/{folder}` as
+   *   passed when the whole path already existed. A failure at any level
+   *   stops the walk and is returned.
+   * @example
+   * const folder = await connection.ensureFolderInLibrary({ folder: 'Shared Documents/Reports/2026/Q1' })
+   * if (!folder.success) throw new Error(folder.error)
+   */
+  ensureFolderInLibrary: Action<EnsureFolderInLibraryOptions, string>
   /**
    * Deletes a file from a document library.
    *
@@ -649,6 +766,33 @@ export type SiteConnection = {
    */
   getDocumentStreamFromLibrary: Action<
     GetDocumentStreamFromLibraryOptions,
+    Readable
+  >
+  /**
+   * Lists a list item's attachments.
+   *
+   * `GET /_api/web/lists/GetByTitle('{listName}')/items('{spId}')/AttachmentFiles?{params}`
+   *
+   * @returns `data` is the OData `value` array, typed as `T[]`, checked by
+   *   `parse` when you pass one. Each element has `FileName` and
+   *   `ServerRelativeUrl` (no size). An item without attachments gives `[]`.
+   */
+  getAttachmentsFromListItem: ItemsAction<GetAttachmentsFromListItemOptions>
+  /**
+   * Downloads a list item attachment as a stream, without buffering it in
+   * memory.
+   *
+   * `GET /_api/web/lists/GetByTitle('{listName}')/items('{spId}')/AttachmentFiles('{fileName}')/$value`
+   *
+   * @returns `data` is a `Readable` of the attachment. HTTP and auth errors
+   *   are still reported as a `Failure` before any stream is returned; a
+   *   network drop mid-download surfaces as an `'error'` event on the stream.
+   * @example
+   * const res = await connection.getAttachmentStreamFromListItem({ listName: 'Tasks', spId: 7, fileName: 'scan.pdf' })
+   * if (res.success) await pipeline(res.data, createWriteStream('scan.pdf'))
+   */
+  getAttachmentStreamFromListItem: Action<
+    GetAttachmentStreamFromListItemOptions,
     Readable
   >
   /**
@@ -707,6 +851,26 @@ export type SiteConnection = {
    * const res = await connection.getListContents<Task>({ listName: 'Tasks', params })
    */
   getListContents: PagedAction<GetListContentsOptions>
+  /**
+   * Reads a list's fields (columns).
+   *
+   * `GET /_api/web/lists/GetByTitle('{listName}')/fields?{params}`
+   *
+   * @returns `data` is the OData `value` array of `SP.Field` objects
+   *   (`InternalName`, `TypeAsString`, `Hidden`, …), typed as `T[]`, checked
+   *   by `parse` when you pass one.
+   */
+  getListFields: ItemsAction<GetListFieldsOptions>
+  /**
+   * Reads a list's properties.
+   *
+   * `GET /_api/web/lists/GetByTitle('{listName}')?{params}`
+   *
+   * @returns `data` is the `SP.List` object (`odata=nometadata`), typed as
+   *   `T`, checked by `parse` when you pass one. Expand `RootFolder` for the
+   *   list's URL, which survives a change of title.
+   */
+  getListInfo: TypedAction<GetListInfoOptions>
   /**
    * Like {@link SiteConnection.getListContents} but follows `nextLink` until
    * every item is collected (or `maxPages` is reached).
@@ -798,7 +962,7 @@ export type SiteConnection = {
   /**
    * Reads a single list item by `ID`.
    *
-   * `GET /_api/web/lists/GetByTitle('{listName}')/items('{spId}')`
+   * `GET /_api/web/lists/GetByTitle('{listName}')/items('{spId}')?{params}`
    *
    * @returns `data` is the item object (`odata=nometadata`), typed as `T`, checked by `parse` when you pass one.
    */

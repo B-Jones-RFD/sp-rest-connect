@@ -44,15 +44,28 @@ export const createSiteConnection: SiteConnectionFactory = (options) => {
       options,
       context
     ),
+    checkDocumentExistsInLibrary: methods.checkDocumentExistsInLibrary(
+      options,
+      context
+    ),
     createFolderInLibrary: methods.createFolderInLibrary(options, context),
     deleteDocumentFromLibrary: methods.deleteDocumentFromLibrary(
       options,
       context
     ),
     deleteListItem: methods.deleteListItem(options, context),
+    ensureFolderInLibrary: methods.ensureFolderInLibrary(options, context),
     getFormDigestValue: methods.getFormDigestValue(options, context),
     getDocumentFromLibrary: methods.getDocumentFromLibrary(options, context),
     getDocumentStreamFromLibrary: methods.getDocumentStreamFromLibrary(
+      options,
+      context
+    ),
+    getAttachmentsFromListItem: methods.getAttachmentsFromListItem(
+      options,
+      context
+    ),
+    getAttachmentStreamFromListItem: methods.getAttachmentStreamFromListItem(
       options,
       context
     ),
@@ -69,6 +82,8 @@ export const createSiteConnection: SiteConnectionFactory = (options) => {
     getListContents: methods.getListContents(options, context),
     getAllListContents: methods.getAllListContents(options, context),
     iterateListContents: methods.iterateListContents(options, context),
+    getListFields: methods.getListFields(options, context),
+    getListInfo: methods.getListInfo(options, context),
     getListItem: methods.getListItem(options, context),
     getListItemType: methods.getListItemType(options, context),
     testConnection: methods.testConnection(options, context),

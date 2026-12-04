@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import {
   SpRestError,
+  isFileExistsFailure,
   parseSharePointError,
   parseRetryAfter,
   toFailure,
 } from '../src/errors.js'
 import { TransportFailure } from '../src/transport.js'
+import type { Failure } from '../src/types.js'
 
 describe('parseSharePointError', () => {
   it('reads the odata=verbose shape', () => {
@@ -230,5 +232,58 @@ describe('toFailure with a transport failure', () => {
       status: 200,
       error: 'Error in addListItem: not asked',
     })
+  })
+})
+
+describe('isFileExistsFailure', () => {
+  const refusal = (details?: Failure['details']): Failure => ({
+    success: false,
+    error: 'Error in addDocumentToLibrary: HTTP 400: already exists',
+    code: 'HTTP',
+    status: 400,
+    ...(details ? { details } : {}),
+  })
+
+  it("is true for SharePoint's file-exists refusal", () => {
+    expect(
+      isFileExistsFailure(
+        refusal({
+          code: '-2130575338, Microsoft.SharePoint.SPException',
+          message: 'A file with this name already exists.',
+        })
+      )
+    ).toBe(true)
+  })
+
+  it('matches only the number, whatever follows the comma', () => {
+    expect(
+      isFileExistsFailure(refusal({ code: '-2130575338, Other.Exception' }))
+    ).toBe(true)
+    expect(isFileExistsFailure(refusal({ code: '-2130575338' }))).toBe(true)
+  })
+
+  it('is false for a 400 with another code or without details', () => {
+    expect(
+      isFileExistsFailure(
+        refusal({ code: '-2147024809, System.ArgumentException' })
+      )
+    ).toBe(false)
+    expect(isFileExistsFailure(refusal())).toBe(false)
+  })
+
+  it('is false for another status or failure code with the same SharePoint code', () => {
+    const details = { code: '-2130575338, Microsoft.SharePoint.SPException' }
+    expect(isFileExistsFailure({ ...refusal(details), status: 404 })).toBe(
+      false
+    )
+    expect(
+      isFileExistsFailure({ ...refusal(details), code: 'AUTH', status: 401 })
+    ).toBe(false)
+  })
+
+  it('is false for a success-shaped object', () => {
+    expect(
+      isFileExistsFailure({ success: true, data: null } as unknown as Failure)
+    ).toBe(false)
   })
 })

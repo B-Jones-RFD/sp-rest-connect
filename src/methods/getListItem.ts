@@ -8,7 +8,12 @@ import type {
 } from '../types.js'
 import { createTransport } from '../transport.js'
 import { optionalParser, parseItem } from './parse.js'
-import { checkCallOptions, positiveInteger, text } from './callOptions.js'
+import {
+  checkCallOptions,
+  optionalParams,
+  positiveInteger,
+  text,
+} from './callOptions.js'
 import {
   encodePath,
   odataLiteral,
@@ -19,7 +24,7 @@ import { toFailure } from '../errors.js'
 import { withRetry } from '../retry.js'
 
 /**
- * Reads a single list item by ID.
+ * Reads a single list item by ID, with optional OData `params`.
  *
  * Factory form of {@link SiteConnection.getListItem}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
@@ -41,9 +46,12 @@ export const getListItem: TypedActionFactory<GetListItemOptions> = (
       const parse = optionalParser(given)
       const listName = text(given, 'listName')
       const spId = positiveInteger(given, 'spId')
-      const url = `${protocol}://${
+      const params = optionalParams(given)
+      const baseUrl = `${protocol}://${
         site + encodePath(serverRelativeUrl)
       }/_api/web/lists/GetByTitle('${odataLiteral(listName)}')/items('${spId}')`
+      const query = params?.toString()
+      const url = query && query.length > 0 ? baseUrl + '?' + query : baseUrl
 
       const config = {
         url,

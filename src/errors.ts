@@ -99,6 +99,41 @@ export function parseSharePointError(
   return details
 }
 
+// SharePoint's SPException code for "a file with this name already exists".
+const FILE_EXISTS_CODE = '-2130575338'
+
+/**
+ * Tells whether a failure is SharePoint refusing an upload because the file
+ * already exists, as it does for `addDocumentToLibrary` with
+ * `overwrite: false`. Such a failure is `code: 'HTTP'`, status 400, like any
+ * other bad request, so only SharePoint's error code tells it apart.
+ *
+ * @param failure The failure an action returned.
+ * @returns `true` when the failure is HTTP 400 and the number at the start
+ *   of `details.code` is SharePoint's "file already exists" code.
+ *
+ * @example
+ * ```ts
+ * const result = await sp.addDocumentToLibrary({
+ *   folder: 'Shared Documents/Reports',
+ *   fileName: 'report.pdf',
+ *   payload,
+ *   overwrite: false,
+ * })
+ * if (!result.success && isFileExistsFailure(result)) {
+ *   // The name is taken; nothing was written.
+ * }
+ * ```
+ */
+export function isFileExistsFailure(failure: Failure): boolean {
+  if (failure.success !== false) return false
+  if (failure.code !== 'HTTP' || failure.status !== 400) return false
+  const code: unknown = failure.details?.code
+  if (typeof code !== 'string') return false
+  // The class name after the comma is not part of the match.
+  return code.split(',', 1)[0]?.trim() === FILE_EXISTS_CODE
+}
+
 const NETWORK_CODES = new Set([
   'ECONNREFUSED',
   'ECONNRESET',

@@ -10,11 +10,21 @@ import {
   getAllListContents,
 } from '../src/index.js'
 import type {
+  GetListInfoOptions,
   PageResult,
+  RequestOptions,
+  Result,
   SiteConnection,
   SiteConnectionOptions,
 } from '../src/index.js'
 import { failure, success } from '../src/utils.js'
+import { isFileExistsFailure } from '../src/errors.js'
+import { checkDocumentExistsInLibrary } from '../src/methods/checkDocumentExistsInLibrary.js'
+import { ensureFolderInLibrary } from '../src/methods/ensureFolderInLibrary.js'
+import { getAttachmentsFromListItem } from '../src/methods/getAttachmentsFromListItem.js'
+import { getAttachmentStreamFromListItem } from '../src/methods/getAttachmentStreamFromListItem.js'
+import { getListInfo } from '../src/methods/getListInfo.js'
+import { getListFields } from '../src/methods/getListFields.js'
 import {
   buildType2,
   startNtlmServer,
@@ -53,6 +63,20 @@ async function connect(
     ...overrides,
   })
   return { sp, server }
+}
+
+/** Connection options pointed at the test server, for calling a standalone factory. */
+function optionsFor(
+  s: NtlmTestServer,
+  overrides: Partial<SiteConnectionOptions> = {}
+): SiteConnectionOptions {
+  return {
+    ...CREDS,
+    protocol: 'http',
+    site: s.url.replace(/^http:\/\//, ''),
+    serverRelativeUrl: SITE_PATH,
+    ...overrides,
+  }
 }
 
 const json =
@@ -118,17 +142,23 @@ describe('createSiteConnection', () => {
       'addDocumentToLibrary',
       'addListItem',
       'batch',
+      'checkDocumentExistsInLibrary',
       'checkFolderExistsInLibrary',
       'createFolderInLibrary',
       'deleteDocumentFromLibrary',
       'deleteListItem',
+      'ensureFolderInLibrary',
       'getAllFolderContents',
       'getAllListContents',
+      'getAttachmentStreamFromListItem',
+      'getAttachmentsFromListItem',
       'getDocumentFromLibrary',
       'getDocumentStreamFromLibrary',
       'getFolderContents',
       'getFormDigestValue',
       'getListContents',
+      'getListFields',
+      'getListInfo',
       'getListItem',
       'getListItemType',
       'getNextFolderContentsPage',
@@ -549,6 +579,22 @@ describe('getListContents', () => {
   })
 })
 
+// A SharePoint-shaped 404 body for a list or item that does not exist. The
+// code is illustrative; the tests check only that it is carried through.
+const MISSING_CODE = '-1, Microsoft.SharePoint.SPException'
+const MISSING_LIST = {
+  'odata.error': {
+    code: MISSING_CODE,
+    message: { lang: 'en-US', value: "List 'Tasks' does not exist." },
+  },
+}
+const MISSING_ITEM = {
+  'odata.error': {
+    code: MISSING_CODE,
+    message: { lang: 'en-US', value: 'Item does not exist.' },
+  },
+}
+
 describe('getListItem', () => {
   it('GETs a single item by id', async () => {
     const { sp, server } = await connect(json({ Id: 7, Title: 'x' }))
@@ -560,7 +606,462 @@ describe('getListItem', () => {
     expect(path(leg)).toBe(
       `${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items('7')`
     )
+    expect(leg.url).not.toContain('?')
     expect(leg.headers.accept).toBe('application/json; odata=nometadata')
+  })
+
+  it('sends params and returns the expanded attachments', async () => {
+    const attachments = [
+      {
+        FileName: 'a.pdf',
+        ServerRelativeUrl: `${SITE_PATH}/Lists/Tasks/Attachments/7/a.pdf`,
+      },
+    ]
+    const { sp, server } = await connect(
+      json({ Id: 7, AttachmentFiles: attachments })
+    )
+    const result = await sp.getListItem({
+      listName: 'Tasks',
+      spId: 7,
+      params: new URLSearchParams({
+        $select: 'Id,AttachmentFiles',
+        $expand: 'AttachmentFiles',
+      }),
+    })
+    expect(result).toStrictEqual(
+      success({ Id: 7, AttachmentFiles: attachments })
+    )
+    const leg = authenticatedLeg(server)
+    const [base, query] = leg.url.split('?')
+    expect(base).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items('7')`
+    )
+    const sent = new URLSearchParams(query)
+    expect(sent.get('$select')).toBe('Id,AttachmentFiles')
+    expect(sent.get('$expand')).toBe('AttachmentFiles')
+  })
+
+  it('refuses params that are not URLSearchParams, sending nothing', async () => {
+    const { sp, server } = await connect(json({ Id: 7 }))
+    const result = await sp.getListItem({
+      listName: 'Tasks',
+      spId: 7,
+      params: '$expand=AttachmentFiles' as never,
+    })
+    expect(result).toMatchObject({
+      success: false,
+      code: 'INVALID_REQUEST',
+      error: expect.stringMatching(/^Error in getListItem: params must be /),
+    })
+    expect(server.requests).toHaveLength(0)
+  })
+})
+
+describe('getAttachmentsFromListItem', () => {
+  const run = async (
+    handler: Parameters<typeof startNtlmServer>[0],
+    input: Parameters<ReturnType<typeof getAttachmentsFromListItem>>[0] = {
+      listName: 'Tasks',
+      spId: 7,
+    },
+    overrides: Partial<SiteConnectionOptions> = {}
+  ) => {
+    server = await startNtlmServer(handler)
+    const result = await getAttachmentsFromListItem(
+      optionsFor(server, overrides)
+    )(input)
+    return { result, server }
+  }
+  const files = [
+    {
+      FileName: 'a.pdf',
+      ServerRelativeUrl: `${SITE_PATH}/Lists/Tasks/Attachments/7/a.pdf`,
+    },
+    {
+      FileName: 'b.png',
+      ServerRelativeUrl: `${SITE_PATH}/Lists/Tasks/Attachments/7/b.png`,
+    },
+  ]
+
+  it("GETs the item's AttachmentFiles and returns the value array", async () => {
+    const { result, server } = await run(json({ value: files }))
+    expect(result).toStrictEqual(success(files))
+    const leg = authenticatedLeg(server)
+    expect(leg.method).toBe('GET')
+    expect(leg.url).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/items('7')/AttachmentFiles`
+    )
+    expect(leg.headers.accept).toBe('application/json; odata=nometadata')
+  })
+
+  it('returns an empty array for an item without attachments', async () => {
+    const { result } = await run(json({ value: [] }))
+    expect(result).toStrictEqual(success([]))
+  })
+
+  it('checks each attachment with parse', async () => {
+    type Attachment = { FileName: string }
+    const parse = (item: unknown): Attachment => {
+      const name = (item as { FileName?: unknown }).FileName
+      if (typeof name !== 'string') throw new Error('no FileName')
+      return { FileName: name }
+    }
+    const typed = await run(json({ value: files }), {
+      listName: 'Tasks',
+      spId: 7,
+      parse,
+    })
+    expect(typed.result).toStrictEqual(
+      success([{ FileName: 'a.pdf' }, { FileName: 'b.png' }])
+    )
+    await server?.close()
+
+    const rejected = await run(json({ value: [files[0], { Other: 1 }] }), {
+      listName: 'Tasks',
+      spId: 7,
+      parse,
+    })
+    expect(rejected.result).toMatchObject({
+      success: false,
+      code: 'PARSE',
+      error:
+        'Error in getAttachmentsFromListItem: item 1 rejected by parse: no FileName',
+    })
+  })
+
+  it("reports a missing item as an HTTP failure carrying SharePoint's error", async () => {
+    const { result } = await run(json(MISSING_ITEM, 404))
+    expect(result).toStrictEqual({
+      success: false,
+      code: 'HTTP',
+      status: 404,
+      details: { code: MISSING_CODE, message: 'Item does not exist.' },
+      error:
+        'Error in getAttachmentsFromListItem: HTTP 404: Item does not exist.',
+    })
+  })
+
+  it('is a PARSE failure when the body has no value array', async () => {
+    const { result } = await run(json({ FileName: 'a.pdf' }))
+    expect(result).toMatchObject({
+      success: false,
+      code: 'PARSE',
+      error: expect.stringMatching(/^Error in getAttachmentsFromListItem: /),
+    })
+  })
+
+  it('passes params through', async () => {
+    const { server } = await run(json({ value: [] }), {
+      listName: 'Tasks',
+      spId: 7,
+      params: new URLSearchParams({ $select: 'FileName' }),
+    })
+    const [, query] = authenticatedLeg(server).url.split('?')
+    expect(new URLSearchParams(query).get('$select')).toBe('FileName')
+  })
+})
+
+describe('getAttachmentStreamFromListItem', () => {
+  const run = async (
+    handler: Parameters<typeof startNtlmServer>[0],
+    input: Parameters<ReturnType<typeof getAttachmentStreamFromListItem>>[0] = {
+      listName: 'Tasks',
+      spId: 7,
+      fileName: 'a.pdf',
+    },
+    overrides: Partial<SiteConnectionOptions> = {}
+  ) => {
+    server = await startNtlmServer(handler)
+    const result = await getAttachmentStreamFromListItem(
+      optionsFor(server, overrides)
+    )(input)
+    return { result, server }
+  }
+  const chunked = (_req: SeenRequest, res: http.ServerResponse) => {
+    // No Content-Length: Node sends the body chunked, as SharePoint does.
+    res.setHeader('Content-Type', 'application/octet-stream')
+    res.write('part one, ')
+    setTimeout(() => {
+      res.write('part two, ')
+      setTimeout(() => res.end('part three'), 10)
+    }, 10)
+  }
+  const drain = async (stream: Readable) => {
+    const chunks: Buffer[] = []
+    for await (const c of stream) chunks.push(c as Buffer)
+    return Buffer.concat(chunks).toString()
+  }
+
+  it('GETs the attachment $value with the file name encoded', async () => {
+    const { server } = await run(chunked, {
+      listName: "Bob's Tasks",
+      spId: 7,
+      fileName: "Mike's #1 report.pdf",
+    })
+    const leg = authenticatedLeg(server)
+    expect(leg.method).toBe('GET')
+    expect(leg.url).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('Bob''s%20Tasks')/items('7')/AttachmentFiles('Mike''s%20%231%20report.pdf')/$value`
+    )
+  })
+
+  it('streams a chunked body in full', async () => {
+    const { result } = await run(chunked)
+    expect(result.success).toBe(true)
+    if (!result.success) return
+    expect(result.data).toBeInstanceOf(Readable)
+    expect(await drain(result.data)).toBe('part one, part two, part three')
+  })
+
+  it('reports a 404 as a Failure, not a stream', async () => {
+    const { result } = await run(json('missing', 404))
+    expect(result).toMatchObject({
+      success: false,
+      code: 'HTTP',
+      status: 404,
+      error: 'Error in getAttachmentStreamFromListItem: HTTP 404: missing',
+    })
+  })
+
+  it('retries a transient failure before the body', async () => {
+    let calls = 0
+    const { result, server } = await run(
+      (req, res) => {
+        if (++calls === 1) {
+          res.statusCode = 503
+          res.end('busy')
+          return
+        }
+        chunked(req, res)
+      },
+      undefined,
+      { retry: { baseDelayMs: 1 } }
+    )
+    expect(result.success).toBe(true)
+    if (!result.success) return
+    expect(await drain(result.data)).toBe('part one, part two, part three')
+    expect(server.requests.filter((r) => r.ntlmType === 3)).toHaveLength(2)
+  })
+})
+
+describe('getListInfo', () => {
+  type Info = { RootFolder: { ServerRelativeUrl: string } }
+  const parseInfo = (value: unknown): Info => {
+    const url = (value as { RootFolder?: { ServerRelativeUrl?: unknown } })
+      ?.RootFolder?.ServerRelativeUrl
+    if (typeof url !== 'string') throw new Error('no RootFolder')
+    return { RootFolder: { ServerRelativeUrl: url } }
+  }
+  const root = { RootFolder: { ServerRelativeUrl: `${SITE_PATH}/Lists/Tasks` } }
+
+  it('sends params and returns the list properties', async () => {
+    server = await startNtlmServer(json(root))
+    const result = await getListInfo(optionsFor(server))<Info>({
+      listName: 'Tasks',
+      params: new URLSearchParams({
+        $expand: 'RootFolder',
+        $select: 'RootFolder/ServerRelativeUrl',
+      }),
+    })
+    expect(result).toStrictEqual(success(root))
+    if (result.success)
+      expect(result.data.RootFolder.ServerRelativeUrl).toBe(
+        `${SITE_PATH}/Lists/Tasks`
+      )
+    const leg = authenticatedLeg(server)
+    expect(leg.method).toBe('GET')
+    const [base, query] = leg.url.split('?')
+    expect(base).toBe(`${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')`)
+    const sent = new URLSearchParams(query)
+    expect(sent.get('$expand')).toBe('RootFolder')
+    expect(sent.get('$select')).toBe('RootFolder/ServerRelativeUrl')
+    expect(leg.headers.accept).toBe('application/json; odata=nometadata')
+  })
+
+  it('applies parse, and a rejection is PARSE', async () => {
+    server = await startNtlmServer(json({ ...root, Title: 'Tasks' }))
+    const action = getListInfo(optionsFor(server))
+    expect(await action({ listName: 'Tasks', parse: parseInfo })).toStrictEqual(
+      success(root)
+    )
+    expect(
+      await action({
+        listName: 'Tasks',
+        parse: () => {
+          throw new Error('nope')
+        },
+      })
+    ).toMatchObject({
+      success: false,
+      code: 'PARSE',
+      error: 'Error in getListInfo: item rejected by parse: nope',
+    })
+  })
+
+  it('is a PARSE failure for a body that is not JSON', async () => {
+    server = await startNtlmServer(json('<html>'))
+    expect(
+      await getListInfo(optionsFor(server))({ listName: 'Tasks' })
+    ).toMatchObject({
+      success: false,
+      code: 'PARSE',
+      error: expect.stringMatching(/^Error in getListInfo: /),
+    })
+  })
+
+  it("reports a missing list as an HTTP failure carrying SharePoint's error", async () => {
+    server = await startNtlmServer(json(MISSING_LIST, 404))
+    expect(
+      await getListInfo(optionsFor(server))({ listName: 'Tasks' })
+    ).toStrictEqual({
+      success: false,
+      code: 'HTTP',
+      status: 404,
+      details: { code: MISSING_CODE, message: "List 'Tasks' does not exist." },
+      error: "Error in getListInfo: HTTP 404: List 'Tasks' does not exist.",
+    })
+  })
+
+  it('encodes the list title and sends no "?" without params', async () => {
+    server = await startNtlmServer(json(root))
+    await getListInfo(optionsFor(server))({ listName: "Bob's Tasks #2" })
+    expect(authenticatedLeg(server).url).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('Bob''s%20Tasks%20%232')`
+    )
+  })
+})
+
+describe('getListFields', () => {
+  type Field = { InternalName: string; TypeAsString: string }
+  const fields: Field[] = [
+    { InternalName: 'Title', TypeAsString: 'Text' },
+    { InternalName: 'Due', TypeAsString: 'DateTime' },
+  ]
+  const parseField = (value: unknown): Field => {
+    const f = value as Partial<Field>
+    if (typeof f?.InternalName !== 'string') throw new Error('no InternalName')
+    return {
+      InternalName: f.InternalName,
+      TypeAsString: String(f.TypeAsString),
+    }
+  }
+
+  it('sends params and returns the value array typed', async () => {
+    server = await startNtlmServer(json({ value: fields }))
+    const result = await getListFields(optionsFor(server))<Field>({
+      listName: 'Tasks',
+      params: new URLSearchParams({
+        $select: 'InternalName,TypeAsString',
+        $filter: 'Hidden eq false',
+      }),
+    })
+    expect(result).toStrictEqual(success(fields))
+    if (result.success) expect(result.data[1]?.InternalName).toBe('Due')
+    const leg = authenticatedLeg(server)
+    expect(leg.method).toBe('GET')
+    const [base, query] = leg.url.split('?')
+    expect(base).toBe(`${SITE_PATH}/_api/web/lists/GetByTitle('Tasks')/fields`)
+    const sent = new URLSearchParams(query)
+    expect(sent.get('$select')).toBe('InternalName,TypeAsString')
+    expect(sent.get('$filter')).toBe('Hidden eq false')
+  })
+
+  it('checks each field with parse, and a rejection is PARSE', async () => {
+    server = await startNtlmServer(
+      json({ value: [...fields, { Title: 'no name' }] })
+    )
+    expect(
+      await getListFields(optionsFor(server))({
+        listName: 'Tasks',
+        parse: parseField,
+      })
+    ).toMatchObject({
+      success: false,
+      code: 'PARSE',
+      error:
+        'Error in getListFields: item 2 rejected by parse: no InternalName',
+    })
+  })
+
+  it("reports a missing list as an HTTP failure carrying SharePoint's error", async () => {
+    server = await startNtlmServer(json(MISSING_LIST, 404))
+    expect(
+      await getListFields(optionsFor(server))({ listName: 'Tasks' })
+    ).toStrictEqual({
+      success: false,
+      code: 'HTTP',
+      status: 404,
+      details: { code: MISSING_CODE, message: "List 'Tasks' does not exist." },
+      error: "Error in getListFields: HTTP 404: List 'Tasks' does not exist.",
+    })
+  })
+
+  it('is a PARSE failure when the body has no value array', async () => {
+    server = await startNtlmServer(json({ InternalName: 'Title' }))
+    expect(
+      await getListFields(optionsFor(server))({ listName: 'Tasks' })
+    ).toMatchObject({
+      success: false,
+      code: 'PARSE',
+      error: expect.stringMatching(/^Error in getListFields: /),
+    })
+  })
+})
+
+describe('list schema reads', () => {
+  type Read = (
+    options: SiteConnectionOptions
+  ) => (input: GetListInfoOptions) => Promise<Result<unknown>>
+  const reads: Array<[string, Read]> = [
+    ['getListInfo', (options) => (input) => getListInfo(options)(input)],
+    ['getListFields', (options) => (input) => getListFields(options)(input)],
+  ]
+  const retried: Array<[string, Read]> = [
+    ...reads,
+    [
+      'getAttachmentsFromListItem',
+      (options) => (input) =>
+        getAttachmentsFromListItem(options)({ ...input, spId: 1 }),
+    ],
+  ]
+
+  it('refuse params that are not URLSearchParams, sending nothing', async () => {
+    server = await startNtlmServer(json({ value: [] }))
+    for (const [name, factory] of reads) {
+      const result = await factory(optionsFor(server))({
+        listName: 'Tasks',
+        params: '$select=Title' as never,
+      })
+      expect(result).toMatchObject({
+        success: false,
+        code: 'INVALID_REQUEST',
+        error: expect.stringMatching(
+          new RegExp(`^Error in ${name}: params must be `)
+        ),
+      })
+    }
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('retry a transient failure', async () => {
+    for (const [, factory] of retried) {
+      let calls = 0
+      server = await startNtlmServer((req, res) => {
+        if (++calls === 1) {
+          res.statusCode = 503
+          res.end('busy')
+          return
+        }
+        json({ value: [] })(req, res)
+      })
+      const result = await factory(
+        optionsFor(server, { retry: { baseDelayMs: 1 } })
+      )({ listName: 'Tasks' })
+      expect(result.success).toBe(true)
+      expect(server.requests.filter((r) => r.ntlmType === 3)).toHaveLength(2)
+      await server.close()
+      server = undefined
+    }
   })
 })
 
@@ -763,6 +1264,73 @@ describe('addDocumentToLibrary', () => {
     expect(leg.headers['content-length']).toBe(String(payload.length))
     expect(leg.body.equals(payload)).toBe(true)
   })
+
+  it('sends overwrite=false when asked', async () => {
+    const { sp, server } = await connect(
+      json({ d: { ServerRelativeUrl: '/sites/test/Docs/r.pdf' } })
+    )
+    await sp.addDocumentToLibrary({
+      requestDigest: DIGEST,
+      folder: 'Docs',
+      fileName: 'r.pdf',
+      payload: Buffer.from('x'),
+      overwrite: false,
+    })
+    expect(path(authenticatedLeg(server))).toBe(
+      `${SITE_PATH}/_api/web/GetFolderByServerRelativeUrl('${SITE_PATH}/Docs')/Files/add(url='r.pdf',overwrite=false)`
+    )
+  })
+
+  it('refuses an overwrite that is not a boolean, sending nothing', async () => {
+    const { sp, server } = await connect(json({}))
+    const result = await sp.addDocumentToLibrary({
+      requestDigest: DIGEST,
+      folder: 'Docs',
+      fileName: 'r.pdf',
+      payload: Buffer.from('x'),
+      overwrite: 'false' as never,
+    })
+    expect(result).toMatchObject({
+      success: false,
+      code: 'INVALID_REQUEST',
+      error: expect.stringMatching(
+        /^Error in addDocumentToLibrary: overwrite must be a boolean/
+      ),
+    })
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('reports a refused overwrite=false upload as a file-exists failure', async () => {
+    const code = '-2130575338, Microsoft.SharePoint.SPException'
+    const { sp } = await connect(
+      json(
+        {
+          'odata.error': {
+            code,
+            message: {
+              lang: 'en-US',
+              value: 'A file with the name Docs/r.pdf already exists.',
+            },
+          },
+        },
+        400
+      )
+    )
+    const result = await sp.addDocumentToLibrary({
+      requestDigest: DIGEST,
+      folder: 'Docs',
+      fileName: 'r.pdf',
+      payload: Buffer.from('x'),
+      overwrite: false,
+    })
+    expect(result).toMatchObject({
+      success: false,
+      code: 'HTTP',
+      status: 400,
+      details: { code },
+    })
+    expect(!result.success && isFileExistsFailure(result)).toBe(true)
+  })
 })
 
 describe('getDocumentFromLibrary', () => {
@@ -892,6 +1460,140 @@ describe('checkFolderExistsInLibrary', () => {
   })
 })
 
+describe('checkDocumentExistsInLibrary', () => {
+  const run = async (
+    handler: Parameters<typeof startNtlmServer>[0],
+    input: Parameters<ReturnType<typeof checkDocumentExistsInLibrary>>[0] = {
+      folder: 'Docs',
+      fileName: 'a.pdf',
+    },
+    overrides: Partial<SiteConnectionOptions> = {}
+  ) => {
+    server = await startNtlmServer(handler)
+    const result = await checkDocumentExistsInLibrary(
+      optionsFor(server, overrides)
+    )(input)
+    return { result, server }
+  }
+  const served = (s: NtlmTestServer) =>
+    s.requests.filter((r) => r.ntlmType === 3)
+
+  it("GETs the file's name only, and is true when it exists", async () => {
+    const { result, server } = await run(json({ Name: 'a.pdf' }))
+    expect(result).toStrictEqual(success(true))
+    const leg = authenticatedLeg(server)
+    expect(leg.method).toBe('GET')
+    expect(path(leg)).toBe(
+      `${SITE_PATH}/_api/web/GetFileByServerRelativeUrl('${SITE_PATH}/Docs/a.pdf')?$select=Name`
+    )
+    expect(leg.url).not.toContain('$value')
+  })
+
+  it('is a successful false for a 404', async () => {
+    const { result } = await run(json('{"odata.error":{}}', 404))
+    expect(result).toStrictEqual(success(false))
+  })
+
+  it('keeps other failures as failures', async () => {
+    expect((await run(json('no', 401))).result).toMatchObject({
+      success: false,
+      code: 'AUTH',
+    })
+    await server?.close()
+    expect((await run(json('boom', 500))).result).toMatchObject({
+      success: false,
+      code: 'HTTP',
+      status: 500,
+      error: expect.stringMatching(/^Error in checkDocumentExistsInLibrary: /),
+    })
+    await server?.close()
+    const stalled = await run(
+      () => {
+        /* stall */
+      },
+      { folder: 'Docs', fileName: 'a.pdf', timeout: 100 }
+    )
+    expect(stalled.result).toMatchObject({ success: false, code: 'TIMEOUT' })
+  })
+
+  it('is a PARSE failure for a 2xx body that is not JSON', async () => {
+    const { result } = await run(json('<html>', 200))
+    expect(result).toMatchObject({ success: false, code: 'PARSE' })
+  })
+
+  it('is a PARSE failure for a 2xx body without a file name', async () => {
+    for (const body of ['{}', 'null', '[]']) {
+      const { result } = await run(json(body))
+      expect(result, body).toStrictEqual({
+        success: false,
+        code: 'PARSE',
+        error: 'Error in checkDocumentExistsInLibrary: Name not in response',
+      })
+      await server?.close()
+      server = undefined
+    }
+  })
+
+  it('retries a transient failure, but never a 404', async () => {
+    let calls = 0
+    const flaky = (_req: SeenRequest, res: http.ServerResponse) => {
+      calls++
+      if (calls === 1) {
+        res.statusCode = 503
+        res.end('busy')
+        return
+      }
+      json({ Name: 'a.pdf' })(_req, res)
+    }
+    const retried = await run(flaky, undefined, { retry: { baseDelayMs: 1 } })
+    expect(retried.result).toStrictEqual(success(true))
+    expect(served(retried.server)).toHaveLength(2)
+    await server?.close()
+
+    const missing = await run(json('gone', 404), undefined, {
+      retry: { baseDelayMs: 1, retryOn: () => true },
+    })
+    expect(missing.result).toStrictEqual(success(false))
+    expect(served(missing.server)).toHaveLength(1)
+  })
+
+  it('encodes apostrophes, spaces and # in the folder and file name', async () => {
+    const { server } = await run(json({ Name: 'x' }), {
+      folder: "Bob's Docs/Q1 #2",
+      fileName: "Mike's #1.pdf",
+    })
+    expect(authenticatedLeg(server).url).toBe(
+      `${SITE_PATH}/_api/web/GetFileByServerRelativeUrl('${SITE_PATH}/Bob''s%20Docs/Q1%20%232/Mike''s%20%231.pdf')?$select=Name`
+    )
+  })
+
+  it('refuses null options and a malformed timeout or signal, sending nothing', async () => {
+    const { result, server } = await run(json({ Name: 'a.pdf' }), null as never)
+    expect(result).toMatchObject({ success: false, code: 'INVALID_REQUEST' })
+    const action = checkDocumentExistsInLibrary(optionsFor(server))
+    for (const bad of [
+      { timeout: 0 },
+      { timeout: '100' as never },
+      { signal: {} as AbortSignal },
+      { fileName: '' },
+    ]) {
+      const refused = await action({
+        folder: 'Docs',
+        fileName: 'a.pdf',
+        ...bad,
+      })
+      expect(refused).toMatchObject({
+        success: false,
+        code: 'INVALID_REQUEST',
+        error: expect.stringMatching(
+          /^Error in checkDocumentExistsInLibrary: /
+        ),
+      })
+    }
+    expect(server.requests).toHaveLength(0)
+  })
+})
+
 describe('createFolderInLibrary', () => {
   it('POSTs a ServerRelativeUrl payload to /_api/web/folders', async () => {
     const { sp, server } = await connect(
@@ -915,6 +1617,67 @@ describe('createFolderInLibrary', () => {
 })
 
 describe('URL escaping', () => {
+  const TITLE = "Bob''s%20Tasks%20%232"
+
+  it('encodes the file path in checkDocumentExistsInLibrary', async () => {
+    const { sp, server } = await connect(json({ Name: 'x' }))
+    await expect(
+      sp.checkDocumentExistsInLibrary({
+        folder: "Bob's Docs",
+        fileName: 'Q1 #2.pdf',
+      })
+    ).resolves.toStrictEqual(success(true))
+    expect(authenticatedLeg(server).url).toBe(
+      `${SITE_PATH}/_api/web/GetFileByServerRelativeUrl('${SITE_PATH}/Bob''s%20Docs/Q1%20%232.pdf')?$select=Name`
+    )
+  })
+
+  it('encodes the folder path in ensureFolderInLibrary', async () => {
+    const { sp, server } = await connect(json({ value: true }))
+    await expect(
+      sp.ensureFolderInLibrary({ folder: "Bob's Docs/Q1 #2" })
+    ).resolves.toStrictEqual(success(`${SITE_PATH}/Bob's Docs/Q1 #2`))
+    expect(authenticatedLeg(server).url).toBe(
+      `${SITE_PATH}/_api/web/GetFolderByServerRelativeUrl('${SITE_PATH}/Bob''s%20Docs/Q1%20%232')/Exists`
+    )
+  })
+
+  it('encodes the list title in getAttachmentsFromListItem', async () => {
+    const { sp, server } = await connect(json({ value: [] }))
+    await sp.getAttachmentsFromListItem({ listName: "Bob's Tasks #2", spId: 3 })
+    expect(authenticatedLeg(server).url).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('${TITLE}')/items('3')/AttachmentFiles`
+    )
+  })
+
+  it('encodes the list title and file name in getAttachmentStreamFromListItem', async () => {
+    const { sp, server } = await connect((_req, res) => res.end('bytes'))
+    const result = await sp.getAttachmentStreamFromListItem({
+      listName: "Bob's Tasks #2",
+      spId: 3,
+      fileName: "Mike's #1.pdf",
+    })
+    if (result.success) result.data.resume()
+    expect(authenticatedLeg(server).url).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('${TITLE}')/items('3')/AttachmentFiles('Mike''s%20%231.pdf')/$value`
+    )
+  })
+
+  it('encodes the list title in getListInfo and getListFields', async () => {
+    const info = await connect(json({ Title: 'x' }))
+    await info.sp.getListInfo({ listName: "Bob's Tasks #2" })
+    expect(authenticatedLeg(info.server).url).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('${TITLE}')`
+    )
+    await info.server.close()
+
+    const fields = await connect(json({ value: [] }))
+    await fields.sp.getListFields({ listName: "Bob's Tasks #2" })
+    expect(authenticatedLeg(fields.server).url).toBe(
+      `${SITE_PATH}/_api/web/lists/GetByTitle('${TITLE}')/fields`
+    )
+  })
+
   it('percent-encodes and doubles apostrophes in list titles', async () => {
     const { sp, server } = await connect(json({ value: [] }))
     await sp.getListContents({ listName: "Bob's Tasks #2" })
@@ -1386,6 +2149,249 @@ describe('managed request digest', () => {
     // Without a shared context each factory fetches its own.
     await deleteListItem(options)({ listName: 'Tasks', spId: 1 })
     expect(digestFetches(server)).toHaveLength(2)
+  })
+})
+
+describe('ensureFolderInLibrary', () => {
+  type Fail = (kind: 'check' | 'create', folder: string) => number | undefined
+
+  /**
+   * A library that answers `/Exists` and `/_api/web/folders` per path. Paths
+   * are relative to the site; `fail` can answer one check or create with an
+   * error status instead.
+   */
+  const library = (existing: string[], fail: Fail = () => undefined) => {
+    const present = new Set(existing)
+    const relative = (url: string) => url.slice(SITE_PATH.length + 1)
+    return router(
+      ['contextinfo', contextInfo('managed-1')],
+      [
+        /\/Exists$/,
+        (req, res) => {
+          const quoted =
+            /GetFolderByServerRelativeUrl\('(.*)'\)\/Exists$/.exec(
+              path(req)
+            )?.[1] ?? ''
+          const folder = relative(quoted.replace(/''/g, "'"))
+          const status = fail('check', folder)
+          if (status !== undefined) return json('busy', status)(req, res)
+          json({ value: present.has(folder) })(req, res)
+        },
+      ],
+      [
+        '/_api/web/folders',
+        (req, res) => {
+          const url: string = JSON.parse(
+            req.body.toString('utf8')
+          ).ServerRelativeUrl
+          const folder = relative(url)
+          const status = fail('create', folder)
+          if (status !== undefined)
+            return json(
+              {
+                'odata.error': {
+                  code: '-1, X',
+                  message: { value: `cannot create ${folder}` },
+                },
+              },
+              status
+            )(req, res)
+          present.add(folder)
+          json({ d: { ServerRelativeUrl: url } })(req, res)
+        },
+      ]
+    )
+  }
+
+  const run = async (
+    handler: Parameters<typeof startNtlmServer>[0],
+    input: Parameters<ReturnType<typeof ensureFolderInLibrary>>[0],
+    overrides: Partial<SiteConnectionOptions> = {}
+  ) => {
+    server = await startNtlmServer(handler)
+    const result = await ensureFolderInLibrary(optionsFor(server, overrides))(
+      input
+    )
+    return { result, server }
+  }
+
+  const checks = (s: NtlmTestServer) =>
+    s.requests.filter((r) => r.ntlmType === 3 && r.url.endsWith('/Exists'))
+  const creates = (s: NtlmTestServer) =>
+    s.requests
+      .filter((r) => r.ntlmType === 3 && r.url.endsWith('/_api/web/folders'))
+      .map((r) => JSON.parse(r.body.toString('utf8')).ServerRelativeUrl)
+
+  it('makes one check and no create when the folder exists', async () => {
+    const { result, server } = await run(library(['Docs/a/b/c']), {
+      folder: 'Docs/a/b/c',
+      requestDigest: DIGEST,
+    })
+    expect(result).toStrictEqual(success(`${SITE_PATH}/Docs/a/b/c`))
+    expect(checks(server)).toHaveLength(1)
+    expect(checks(server)[0]!.method).toBe('GET')
+    expect(creates(server)).toStrictEqual([])
+  })
+
+  it('creates every level below the library in order', async () => {
+    const { result, server } = await run(library(['Docs']), {
+      folder: 'Docs/a/b/c',
+      requestDigest: DIGEST,
+    })
+    expect(creates(server)).toStrictEqual([
+      `${SITE_PATH}/Docs/a`,
+      `${SITE_PATH}/Docs/a/b`,
+      `${SITE_PATH}/Docs/a/b/c`,
+    ])
+    expect(result).toStrictEqual(success(`${SITE_PATH}/Docs/a/b/c`))
+  })
+
+  it('resolves to the URL SharePoint gave the last folder it created', async () => {
+    const handler = library(['Docs'])
+    const { result } = await run(
+      (req, res) => {
+        if (req.url.endsWith('/_api/web/folders')) {
+          const url: string = JSON.parse(
+            req.body.toString('utf8')
+          ).ServerRelativeUrl
+          return json({ d: { ServerRelativeUrl: url.toUpperCase() } })(req, res)
+        }
+        handler(req, res)
+      },
+      { folder: 'Docs/a/b', requestDigest: DIGEST }
+    )
+    expect(result).toStrictEqual(success('/SITES/TEST/DOCS/A/B'))
+  })
+
+  it('starts creating below the deepest level that exists', async () => {
+    const { result, server } = await run(library(['Docs', 'Docs/a']), {
+      folder: 'Docs/a/b/c',
+      requestDigest: DIGEST,
+    })
+    expect(result.success).toBe(true)
+    expect(creates(server)).toStrictEqual([
+      `${SITE_PATH}/Docs/a/b`,
+      `${SITE_PATH}/Docs/a/b/c`,
+    ])
+  })
+
+  it('stops at the first failed create and reports it as its own failure', async () => {
+    const { result, server } = await run(
+      library(['Docs'], (kind, folder) =>
+        kind === 'create' && folder === 'Docs/a/b' ? 500 : undefined
+      ),
+      { folder: 'Docs/a/b/c', requestDigest: DIGEST }
+    )
+    expect(result).toMatchObject({
+      success: false,
+      code: 'HTTP',
+      status: 500,
+      error: expect.stringMatching(
+        /^Error in ensureFolderInLibrary: HTTP 500: cannot create Docs\/a\/b$/
+      ),
+    })
+    expect(creates(server)).toStrictEqual([
+      `${SITE_PATH}/Docs/a`,
+      `${SITE_PATH}/Docs/a/b`,
+    ])
+  })
+
+  it('reports a failed check as its own failure', async () => {
+    const { result, server } = await run(
+      library(['Docs'], (kind) => (kind === 'check' ? 500 : undefined)),
+      { folder: 'Docs/a', requestDigest: DIGEST }
+    )
+    expect(result).toMatchObject({
+      success: false,
+      code: 'HTTP',
+      status: 500,
+      error: expect.stringMatching(/^Error in ensureFolderInLibrary: /),
+    })
+    expect(creates(server)).toStrictEqual([])
+  })
+
+  it('retries a transient failure on a check, never on a create', async () => {
+    let checked = 0
+    const retried = await run(
+      library(['Docs', 'Docs/a/b/c'], (kind) =>
+        kind === 'check' && checked++ === 0 ? 503 : undefined
+      ),
+      { folder: 'Docs/a/b/c', requestDigest: DIGEST },
+      { retry: { baseDelayMs: 1 } }
+    )
+    expect(retried.result).toStrictEqual(success(`${SITE_PATH}/Docs/a/b/c`))
+    expect(checks(retried.server)).toHaveLength(2)
+    await server?.close()
+
+    const refused = await run(
+      library(['Docs'], (kind) => (kind === 'create' ? 503 : undefined)),
+      { folder: 'Docs/a/b', requestDigest: DIGEST },
+      { retry: { baseDelayMs: 1 } }
+    )
+    expect(refused.result).toMatchObject({ success: false, status: 503 })
+    expect(creates(refused.server)).toStrictEqual([`${SITE_PATH}/Docs/a`])
+  })
+
+  it('fetches one managed digest for every create', async () => {
+    const { result, server } = await run(library(['Docs']), {
+      folder: 'Docs/a/b/c',
+    })
+    expect(result.success).toBe(true)
+    expect(digestFetches(server)).toHaveLength(1)
+    const posts = server.requests.filter(
+      (r) => r.ntlmType === 3 && r.url.endsWith('/_api/web/folders')
+    )
+    expect(posts).toHaveLength(3)
+    for (const post of posts)
+      expect(post.headers['x-requestdigest']).toBe('managed-1')
+  })
+
+  it("returns SharePoint's failure when the library is missing", async () => {
+    const { result, server } = await run(
+      library([], (kind, folder) =>
+        kind === 'create' && folder === 'Docs/a' ? 404 : undefined
+      ),
+      { folder: 'Docs/a/b', requestDigest: DIGEST }
+    )
+    expect(result).toMatchObject({
+      success: false,
+      code: 'HTTP',
+      status: 404,
+      error: expect.stringMatching(/^Error in ensureFolderInLibrary: /),
+    })
+    expect(creates(server)).toStrictEqual([`${SITE_PATH}/Docs/a`])
+  })
+
+  it('refuses a path without a folder below the library, or with an empty segment, sending nothing', async () => {
+    server = await startNtlmServer(library(['Docs']))
+    const action = ensureFolderInLibrary(optionsFor(server))
+    for (const folder of ['', 'Docs', '/Docs/a', 'Docs//a', 'Docs/a/']) {
+      const result = await action({ folder, requestDigest: DIGEST })
+      expect(result).toMatchObject({
+        success: false,
+        code: 'INVALID_REQUEST',
+        error: expect.stringMatching(
+          /^Error in ensureFolderInLibrary: folder must be /
+        ),
+      })
+    }
+    expect(await action(null as never)).toMatchObject({
+      success: false,
+      code: 'INVALID_REQUEST',
+    })
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('encodes apostrophes, spaces and # in the check URL and the create body', async () => {
+    const { result, server } = await run(library(["Bob's Docs"]), {
+      folder: "Bob's Docs/Q1 #2",
+      requestDigest: DIGEST,
+    })
+    expect(result.success).toBe(true)
+    expect(checks(server)[0]!.url).toBe(
+      `${SITE_PATH}/_api/web/GetFolderByServerRelativeUrl('${SITE_PATH}/Bob''s%20Docs/Q1%20%232')/Exists`
+    )
+    expect(creates(server)).toStrictEqual([`${SITE_PATH}/Bob's Docs/Q1 #2`])
   })
 })
 
@@ -2005,6 +3011,135 @@ describe('per-call options', () => {
       'signal'
     )
     expect(server.requests).toHaveLength(0)
+  })
+
+  /** One call per library, attachment and list-schema action, taking the per-call options. */
+  const latestActions = (
+    sp: SiteConnection
+  ): Array<[string, (call: RequestOptions) => Promise<Result<unknown>>]> => [
+    [
+      'checkDocumentExistsInLibrary',
+      (call) =>
+        sp.checkDocumentExistsInLibrary({
+          folder: 'Docs',
+          fileName: 'a.pdf',
+          ...call,
+        }),
+    ],
+    [
+      'ensureFolderInLibrary',
+      (call) =>
+        sp.ensureFolderInLibrary({
+          folder: 'Docs/a',
+          requestDigest: DIGEST,
+          ...call,
+        }),
+    ],
+    [
+      'getAttachmentsFromListItem',
+      (call) =>
+        sp.getAttachmentsFromListItem({ listName: 'Tasks', spId: 1, ...call }),
+    ],
+    [
+      'getAttachmentStreamFromListItem',
+      (call) =>
+        sp.getAttachmentStreamFromListItem({
+          listName: 'Tasks',
+          spId: 1,
+          fileName: 'a.pdf',
+          ...call,
+        }),
+    ],
+    ['getListInfo', (call) => sp.getListInfo({ listName: 'Tasks', ...call })],
+    [
+      'getListFields',
+      (call) => sp.getListFields({ listName: 'Tasks', ...call }),
+    ],
+  ]
+
+  it('refuses null options and a malformed timeout or signal on the library, attachment and list-schema actions', async () => {
+    const { sp, server } = await connect(json({ value: [] }))
+    const actions = latestActions(sp)
+    expect(actions.map(([name]) => name).sort()).toEqual(
+      [
+        'checkDocumentExistsInLibrary',
+        'ensureFolderInLibrary',
+        'getAttachmentStreamFromListItem',
+        'getAttachmentsFromListItem',
+        'getListFields',
+        'getListInfo',
+      ].sort()
+    )
+    for (const [name, call] of actions) {
+      const member = sp[name as keyof SiteConnection] as unknown as (
+        options: unknown
+      ) => Promise<Result<unknown>>
+      const nothing = await member(null)
+      expect(nothing, name).toMatchObject({
+        success: false,
+        code: 'INVALID_REQUEST',
+      })
+      expect((nothing as { error: string }).error, name).toMatch(
+        new RegExp(`^Error in ${name}: `)
+      )
+      refused(await call({ timeout: 0 }), 'timeout')
+      refused(await call({ signal: {} as AbortSignal }), 'signal')
+    }
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('uses the per-call timeout and signal on the library, attachment and list-schema actions', async () => {
+    const stalled = await connect(() => {
+      /* stall */
+    })
+    for (const [name, call] of latestActions(stalled.sp)) {
+      expect(await call({ timeout: 100 }), name).toMatchObject({
+        success: false,
+        code: 'TIMEOUT',
+        error: expect.stringMatching(new RegExp(`^Error in ${name}: `)),
+      })
+      expect(await call({ signal: AbortSignal.abort() }), name).toMatchObject({
+        success: false,
+        code: 'ABORTED',
+      })
+    }
+    await stalled.server.close()
+
+    // ensureFolderInLibrary passes them on to its creates, not only its checks.
+    const controller = new AbortController()
+    let abortOnCreate = false
+    const creating = await connect(
+      router(
+        ['/Exists', json({ value: false })],
+        [
+          '/_api/web/folders',
+          () => {
+            if (abortOnCreate) controller.abort()
+            /* otherwise stall */
+          },
+        ]
+      )
+    )
+    const ensure = (call: RequestOptions) =>
+      creating.sp.ensureFolderInLibrary({
+        folder: 'Docs/a',
+        requestDigest: DIGEST,
+        ...call,
+      })
+    expect(await ensure({ timeout: 100 })).toMatchObject({
+      success: false,
+      code: 'TIMEOUT',
+      error: expect.stringMatching(/^Error in ensureFolderInLibrary: /),
+    })
+    abortOnCreate = true
+    expect(await ensure({ signal: controller.signal })).toMatchObject({
+      success: false,
+      code: 'ABORTED',
+    })
+    const posts = creating.server.requests.filter(
+      (r) => r.ntlmType === 3 && r.url.endsWith('/_api/web/folders')
+    )
+    expect(posts).toHaveLength(2)
   })
 
   it('refuses missing or malformed parameters', async () => {

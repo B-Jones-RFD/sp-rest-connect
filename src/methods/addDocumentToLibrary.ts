@@ -9,6 +9,7 @@ import { createTransport } from '../transport.js'
 import {
   checkCallOptions,
   optionalDigest,
+  optionalFlag,
   optionalLength,
   refuse,
   text,
@@ -24,8 +25,9 @@ import { toFailure } from '../errors.js'
 import { createConnectionContext, withDigest } from '../context.js'
 
 /**
- * Uploads a file (Buffer or Readable) to a document library folder,
- * overwriting any existing file. Returns the file's server-relative URL.
+ * Uploads a file (Buffer or Readable) to a document library folder. An
+ * existing file with the same name is overwritten unless `overwrite` is
+ * `false`. Returns the file's server-relative URL.
  *
  * Factory form of {@link SiteConnection.addDocumentToLibrary}: call with your
  * {@link SiteConnectionOptions} to get a reusable action. See the
@@ -50,9 +52,10 @@ export const addDocumentToLibrary: ActionFactory<
       if (!Buffer.isBuffer(payload) && !(payload instanceof Readable))
         refuse('payload', 'a Buffer or a Readable', payload)
       const contentLength = optionalLength(given, 'contentLength')
+      const overwrite = optionalFlag(given, 'overwrite') ?? true
       const url = `${protocol}://${
         site + encodePath(serverRelativeUrl)
-      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files/add(url='${odataLiteral(fileName)}',overwrite=true)`
+      }/_api/web/GetFolderByServerRelativeUrl('${odataPath(`${serverRelativeUrl}/${folder}`)}')/Files/add(url='${odataLiteral(fileName)}',overwrite=${overwrite})`
 
       const isStream = payload instanceof Readable
       const length = isStream ? contentLength : payload.length

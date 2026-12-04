@@ -9,6 +9,7 @@ describe('public API', () => {
     expect(typeof pkg.SpRestError).toBe('function')
     expect(typeof pkg.parseSharePointError).toBe('function')
     expect(typeof pkg.isTransientFailure).toBe('function')
+    expect(typeof pkg.isFileExistsFailure).toBe('function')
     const internal = pkg as Record<string, unknown>
     for (const name of ['get', 'post', 'auth', 'request', 'createType1Message'])
       expect(internal[name]).toBeUndefined()
@@ -20,16 +21,22 @@ describe('public API', () => {
       'addDocumentToLibrary',
       'addListItem',
       'batch',
+      'checkDocumentExistsInLibrary',
       'checkFolderExistsInLibrary',
       'createFolderInLibrary',
       'deleteDocumentFromLibrary',
       'deleteListItem',
+      'ensureFolderInLibrary',
+      'getAttachmentsFromListItem',
+      'getAttachmentStreamFromListItem',
       'getDocumentFromLibrary',
       'getAllFolderContents',
       'getAllListContents',
       'getFolderContents',
       'getFormDigestValue',
       'getListContents',
+      'getListFields',
+      'getListInfo',
       'getNextPage',
       'getNextListContentsPage',
       'getNextFolderContentsPage',

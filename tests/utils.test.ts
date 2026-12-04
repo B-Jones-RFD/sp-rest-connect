@@ -3,6 +3,7 @@ import { formatError } from './test-utils.js'
 import {
   success,
   failure,
+  asAction,
   inAction,
   safeParseFormDigestValue,
   safeParseContextInfo,
@@ -13,6 +14,7 @@ import {
   safeParseServerUrl,
   safeParseItemType,
   safeParseFolderExists,
+  safeParseFileExists,
 } from '../src/utils.js'
 
 describe('safeParseFormDigestValue', () => {
@@ -404,5 +406,65 @@ describe('inAction', () => {
     expect(inAction('getListItem', success(1))).toStrictEqual(success(1))
     const done = failure('Error in getFormDigestValue: x')
     expect(inAction('addListItem', done)).toStrictEqual(done)
+  })
+})
+
+describe('asAction', () => {
+  it("replaces another action's prefix", () => {
+    expect(
+      asAction(
+        'ensureFolderInLibrary',
+        failure('Error in createFolderInLibrary: HTTP 500: Boom', 'HTTP')
+      )
+    ).toStrictEqual(
+      failure('Error in ensureFolderInLibrary: HTTP 500: Boom', 'HTTP')
+    )
+  })
+
+  it('adds the prefix when there is none', () => {
+    expect(
+      asAction('ensureFolderInLibrary', failure('Exists value not in response'))
+    ).toStrictEqual(
+      failure('Error in ensureFolderInLibrary: Exists value not in response')
+    )
+  })
+
+  it('keeps the other fields of a failure', () => {
+    const inner = {
+      ...failure('Error in createFolderInLibrary: HTTP 400: x', 'HTTP'),
+      status: 400,
+      details: { code: '-1, X' },
+    }
+    expect(asAction('ensureFolderInLibrary', inner)).toStrictEqual({
+      ...inner,
+      error: 'Error in ensureFolderInLibrary: HTTP 400: x',
+    })
+  })
+
+  it('passes a success through unchanged', () => {
+    const done = success('/sites/test/Docs/a')
+    expect(asAction('ensureFolderInLibrary', done)).toBe(done)
+  })
+})
+
+describe('safeParseFileExists', () => {
+  it('is true for an object with a string Name', () => {
+    expect(safeParseFileExists('{"Name":"a.pdf"}')).toStrictEqual(success(true))
+  })
+
+  it('fails for a body without a string Name', () => {
+    for (const body of ['{}', 'null', '[]', '"a.pdf"', '{"Name":1}'])
+      expect(safeParseFileExists(body), body).toStrictEqual(
+        failure('Name not in response')
+      )
+  })
+
+  it('fails for a body that is not JSON or not text', () => {
+    expect(safeParseFileExists('<html>')).toStrictEqual(
+      failure('Response is not valid JSON')
+    )
+    expect(safeParseFileExists(Buffer.from('{}'))).toStrictEqual(
+      failure('Incorrect response format')
+    )
   })
 })
